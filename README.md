@@ -30,6 +30,10 @@ skill-vet check ./skills --format markdown
 skill-vet check ./skills --format sarif --output skill-vet.sarif
 skill-vet check ./skills --format html --output skill-report.html
 
+# Generate a shields.io JSON endpoint or standalone SVG health badge
+skill-vet badge ./skills --format json
+skill-vet badge ./skills --format svg --output skill-badge.svg
+
 # Inspect all diagnostic rules or get remediation steps for a specific code
 skill-vet explain
 skill-vet explain SV001
@@ -42,7 +46,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v0.1.0
+- uses: lostxiaoq/skill-vet@v0.2.0
   with:
     path: .
     fail-on-warning: "false"
@@ -53,7 +57,7 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v0.1.0
+    rev: v0.2.0
     hooks:
       - id: skill-vet
 ```

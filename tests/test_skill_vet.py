@@ -151,3 +151,72 @@ def test_sarif_html_xss_escape_and_cli_utilities(tmp_path: Path, capsys) -> None
 
     assert main(["init-ci"]) == 0
     assert f"lostxiaoq/skill-vet@v{__version__}" in capsys.readouterr().out
+
+
+def test_skips_pycache_and_binary_files_in_bundled_scripts(tmp_path: Path) -> None:
+    sdir = tmp_path / "binary-safe"
+    cache_dir = sdir / "scripts" / "__pycache__"
+    cache_dir.mkdir(parents=True)
+    # Write binary .pyc containing UTF-8 bytes of U+200B (0xE2 0x80 0x8B) and NUL bytes
+    (cache_dir / "mod.cpython-313.pyc").write_bytes(b"\x00\x00\xe2\x80\x8b\x00binary")
+    (sdir / "scripts" / "asset.bin").write_bytes(b"\x00\xe2\x80\xae\x00data")
+    (sdir / "scripts" / "run.py").write_text("print('clean')\n", encoding="utf-8")
+    (sdir / "SKILL.md").write_text(
+        "---\n"
+        "name: binary-safe\n"
+        "description: Verify that compiled bytecode and binary fixtures never cause SV001.\n"
+        "---\n\n"
+        "Run [runner](scripts/run.py).\n",
+        encoding="utf-8",
+    )
+
+    report = vet_skills(tmp_path)
+    assert report.findings == []
+    assert report.skills[0].bundled_scripts == ("scripts/run.py",)
+
+
+def test_project_config_and_badge_outputs(tmp_path: Path, capsys) -> None:
+    sdir = tmp_path / "demo-skill"
+    sdir.mkdir()
+    (sdir / "SKILL.md").write_text(
+        "---\n"
+        "name: demo-skill\n"
+        "description: Short.\n"
+        "---\n\nBody.\n",
+        encoding="utf-8",
+    )
+    (tmp_path / ".skill-vet.toml").write_text(
+        'ignore_rules = ["SV007"]\n',
+        encoding="utf-8",
+    )
+
+    assert main(["check", str(tmp_path)]) == 0
+    capsys.readouterr()
+
+    assert main(["badge", str(tmp_path), "--format", "json", "--label", "Skills"]) == 0
+    badge_json = json.loads(capsys.readouterr().out)
+    assert badge_json["schemaVersion"] == 1
+    assert badge_json["label"] == "Skills"
+    assert badge_json["color"] == "brightgreen"
+    assert "Grade A" in badge_json["message"]
+
+    svg_out = tmp_path / "badge.svg"
+    assert (
+        main(
+            [
+                "badge",
+                str(tmp_path),
+                "--format",
+                "svg",
+                "--label",
+                "a&b <sv>",
+                "--output",
+                str(svg_out),
+            ]
+        )
+        == 0
+    )
+    svg = svg_out.read_text(encoding="utf-8")
+    assert svg.startswith("<svg ")
+    assert "a&amp;b &lt;sv&gt;" in svg
+

@@ -2,6 +2,15 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [0.2.0] - 2026-12-06
+
+### Fixed
+- **Skip `__pycache__`, cache directories, and binary files in bundled `scripts/`**: Prevents false-positive `SV001` hidden-Unicode errors when scanning compiled `.pyc` bytecode or binary assets inside skill folders.
+
+### Added
+- **Project configuration (`.skill-vet.toml` / `[tool.skill-vet]`)**: Persist `ignore_rules`, `max_description_tokens`, `max_body_lines`, and `fail_on_warning` defaults per repository (opt out with `--no-config`).
+- **README health badges (`skill-vet badge`)**: Generate shields.io Endpoint JSON (`--format json`) or XML-safe standalone flat SVG badges (`--format svg --output ...`).
+
 ## [0.1.0] - 2026-12-06
 
 ### Added

@@ -8,6 +8,8 @@ from collections.abc import Sequence
 from pathlib import Path
 
 from skill_vet import __version__
+from skill_vet.badge import render_badge_json, render_badge_svg
+from skill_vet.config import load_project_config
 from skill_vet.models import Severity
 from skill_vet.render import (
     render_html,
@@ -73,19 +75,58 @@ def _build_parser() -> argparse.ArgumentParser:
     check_p.add_argument(
         "--max-desc-tokens",
         type=int,
-        default=120,
-        help="Max frontmatter description tokens before SV007 triggers (default: 120).",
+        default=None,
+        help="Max frontmatter description tokens before SV007 triggers (default: config or 120).",
     )
     check_p.add_argument(
         "--max-body-lines",
         type=int,
-        default=500,
-        help="Max SKILL.md body lines before SV009 triggers (default: 500).",
+        default=None,
+        help="Max SKILL.md body lines before SV009 triggers (default: config or 500).",
+    )
+    check_p.add_argument(
+        "--no-config",
+        action="store_true",
+        help="Ignore .skill-vet.toml and pyproject.toml [tool.skill-vet] defaults.",
     )
     check_p.add_argument(
         "--fail-on-warning",
         action="store_true",
         help="Exit 1 when warnings are found in addition to errors.",
+    )
+
+    badge_p = sub.add_parser(
+        "badge", help="Generate a shields.io JSON endpoint or standalone SVG badge."
+    )
+    badge_p.add_argument("path", nargs="?", default=".", help="Path to skill or skills root.")
+    badge_p.add_argument(
+        "--format",
+        choices=("json", "svg"),
+        default="json",
+        help="Badge output format (default: json).",
+    )
+    badge_p.add_argument(
+        "--label",
+        default="skill-vet",
+        help="Left badge label (default: skill-vet).",
+    )
+    badge_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Optional file path to write the badge.",
+    )
+    badge_p.add_argument(
+        "--ignore-rule",
+        action="append",
+        default=[],
+        metavar="CODE",
+        help="Suppress a rule code (repeatable).",
+    )
+    badge_p.add_argument(
+        "--no-config",
+        action="store_true",
+        help="Ignore .skill-vet.toml and pyproject.toml defaults.",
     )
 
     exp_p = sub.add_parser("explain", help="List all rules (SV001–SV010) or explain one code.")
@@ -98,7 +139,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     raw = list(sys.argv[1:] if argv is None else argv)
-    top_level = ("check", "explain", "init-ci", "-h", "--help", "--version")
+    top_level = ("check", "badge", "explain", "init-ci", "-h", "--help", "--version")
     if not raw or raw[0] not in top_level:
         raw = ["check", *raw]
 
@@ -119,11 +160,48 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stdout.write(render_rules_table() + "\n")
         return 0
 
+    cfg = None if args.no_config else load_project_config(args.path)
+    effective_ignore = set(args.ignore_rule) | (set(cfg.ignore_rules) if cfg else set())
+
+    if args.command == "badge":
+        report = vet_skills(
+            args.path,
+            ignore_rules=effective_ignore,
+            max_description_tokens=(
+                cfg.max_description_tokens if cfg and cfg.max_description_tokens else 120
+            ),
+            max_body_lines=(cfg.max_body_lines if cfg and cfg.max_body_lines else 500),
+        )
+        rendered = (
+            render_badge_svg(report, label=args.label)
+            if args.format == "svg"
+            else render_badge_json(report, label=args.label)
+        )
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered + "\n", encoding="utf-8")
+        else:
+            sys.stdout.write(rendered + "\n")
+        return 0
+
+    max_desc = (
+        args.max_desc_tokens
+        if args.max_desc_tokens is not None
+        else (cfg.max_description_tokens if cfg and cfg.max_description_tokens else 120)
+    )
+    max_lines = (
+        args.max_body_lines
+        if args.max_body_lines is not None
+        else (cfg.max_body_lines if cfg and cfg.max_body_lines else 500)
+    )
+    fail_on_warning = args.fail_on_warning or bool(cfg and cfg.fail_on_warning)
+
     report = vet_skills(
         args.path,
-        ignore_rules=set(args.ignore_rule),
-        max_description_tokens=args.max_desc_tokens,
-        max_body_lines=args.max_body_lines,
+        ignore_rules=effective_ignore,
+        max_description_tokens=max_desc,
+        max_body_lines=max_lines,
     )
 
     if args.format == "json":
@@ -146,7 +224,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     has_err = any(f.severity is Severity.ERROR for f in report.findings)
     has_warn = any(f.severity is Severity.WARNING for f in report.findings)
-    if has_err or (args.fail_on_warning and has_warn):
+    if has_err or (fail_on_warning and has_warn):
         return 1
     return 0
 

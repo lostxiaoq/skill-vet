@@ -17,6 +17,9 @@ _SKIP_DIRS: frozenset[str] = frozenset(
         ".svn",
         "node_modules",
         "__pycache__",
+        ".pytest_cache",
+        ".mypy_cache",
+        ".ruff_cache",
         ".venv",
         "venv",
         "dist",
@@ -24,6 +27,49 @@ _SKIP_DIRS: frozenset[str] = frozenset(
         "target",
     }
 )
+
+_BINARY_SUFFIXES: frozenset[str] = frozenset(
+    {
+        ".pyc",
+        ".pyo",
+        ".pyd",
+        ".so",
+        ".dylib",
+        ".dll",
+        ".exe",
+        ".wasm",
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".ico",
+        ".pdf",
+        ".zip",
+        ".tar",
+        ".gz",
+        ".whl",
+        ".ttf",
+        ".otf",
+        ".woff",
+        ".woff2",
+        ".mp3",
+        ".mp4",
+        ".wav",
+    }
+)
+
+
+def _is_binary_file(path: Path) -> bool:
+    """Detect binary files by extension or NUL byte in the first 8 KiB."""
+    if path.suffix.lower() in _BINARY_SUFFIXES:
+        return True
+    try:
+        with path.open("rb") as fh:
+            chunk = fh.read(8192)
+    except OSError:
+        return True
+    return b"\x00" in chunk
 
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
 
@@ -430,14 +476,26 @@ def vet_skills(
         desc = meta.get("description", "").strip()
         effective_name = name or dir_name
 
-        # Discover bundled scripts under scripts/ or bin/
+        # Discover bundled text scripts under scripts/ or bin/ (skip caches & binaries)
         bundled: list[Path] = []
         for sub_name in ("scripts", "bin"):
             sub_dir = skill_dir / sub_name
-            if sub_dir.is_dir():
-                for item in sorted(sub_dir.rglob("*")):
-                    if item.is_file() and item.stat().st_size <= 512_000:
-                        bundled.append(item)
+            if not sub_dir.is_dir():
+                continue
+            for dirpath, dirnames, filenames in os.walk(sub_dir):
+                dirnames[:] = sorted(
+                    d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
+                )
+                for fname in sorted(filenames):
+                    item = Path(dirpath) / fname
+                    try:
+                        if not item.is_file() or item.stat().st_size > 512_000:
+                            continue
+                    except OSError:
+                        continue
+                    if _is_binary_file(item):
+                        continue
+                    bundled.append(item)
 
         bundled_rel = tuple(p.relative_to(skill_dir).as_posix() for p in bundled)
         desc_tokens = estimate_tokens(desc)
