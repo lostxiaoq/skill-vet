@@ -1,0 +1,66 @@
+[build-system]
+requires = ["hatchling>=1.25.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "skill-vet"
+version = "0.1.0"
+description = "Zero-dependency security scanner and quality linter for Agent Skills (SKILL.md) — catches hidden Unicode/BiDi Trojan Source, supply-chain shell patterns, prompt injection, broken script links, and trigger bloat."
+readme = "README.md"
+license = "MIT"
+requires-python = ">=3.10"
+authors = [
+  { name = "lostxiaoq", email = "laixiaoquan@gmail.com" },
+]
+keywords = [
+  "ai-agents",
+  "agent-skills",
+  "skill-md",
+  "claude-code",
+  "codex",
+  "cursor",
+  "security",
+  "linter",
+  "sarif",
+  "cli",
+]
+classifiers = [
+  "Development Status :: 4 - Beta",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "License :: OSI Approved :: MIT License",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Security",
+  "Topic :: Software Development :: Quality Assurance",
+]
+dependencies = []
+
+[project.optional-dependencies]
+dev = ["pytest>=8.0.0", "ruff>=0.6.0"]
+
+[project.scripts]
+skill-vet = "skill_vet.cli:main"
+
+[project.urls]
+Homepage = "https://github.com/lostxiaoq/skill-vet"
+Repository = "https://github.com/lostxiaoq/skill-vet"
+Issues = "https://github.com/lostxiaoq/skill-vet/issues"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/skill_vet"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-q"
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "UP", "B"]

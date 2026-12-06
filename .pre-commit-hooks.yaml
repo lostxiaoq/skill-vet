@@ -1,0 +1,7 @@
+- id: skill-vet
+  name: skill-vet (Agent Skills security & quality linter)
+  description: Audit SKILL.md files and bundled scripts for hidden Unicode, shell risks, secrets, and broken links.
+  entry: skill-vet check .
+  language: python
+  pass_filenames: false
+  files: (^|/)(SKILL\.md|skills/.*)$

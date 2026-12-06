@@ -1,0 +1,155 @@
+"""Command-line interface for skill-vet."""
+
+from __future__ import annotations
+
+import argparse
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+from skill_vet import __version__
+from skill_vet.models import Severity
+from skill_vet.render import (
+    render_html,
+    render_json,
+    render_markdown,
+    render_sarif,
+    render_terminal,
+)
+from skill_vet.rules import render_rule_detail, render_rules_table
+from skill_vet.scanner import vet_skills
+
+_CI_SNIPPET = f"""name: Agent Skills Security & Quality Check
+
+on:
+  pull_request:
+    paths:
+      - "**/SKILL.md"
+      - "**/skills/**"
+
+jobs:
+  skill-vet:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: lostxiaoq/skill-vet@v{__version__}
+        with:
+          path: .
+          fail-on-warning: "false"
+"""
+
+
+def _build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="skill-vet",
+        description=(
+            "Zero-dependency security scanner and quality linter for Agent Skills (SKILL.md)."
+        ),
+    )
+    parser.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
+    sub = parser.add_subparsers(dest="command")
+
+    check_p = sub.add_parser("check", help="Scan a SKILL.md file or skills directory.")
+    check_p.add_argument("path", nargs="?", default=".", help="Path to skill or skills root.")
+    check_p.add_argument(
+        "--format",
+        choices=("terminal", "json", "markdown", "sarif", "html"),
+        default="terminal",
+        help="Output format (default: terminal).",
+    )
+    check_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Optional file path to write the rendered report.",
+    )
+    check_p.add_argument(
+        "--ignore-rule",
+        action="append",
+        default=[],
+        metavar="CODE",
+        help="Suppress a rule code (e.g., --ignore-rule SV009). Repeatable.",
+    )
+    check_p.add_argument(
+        "--max-desc-tokens",
+        type=int,
+        default=120,
+        help="Max frontmatter description tokens before SV007 triggers (default: 120).",
+    )
+    check_p.add_argument(
+        "--max-body-lines",
+        type=int,
+        default=500,
+        help="Max SKILL.md body lines before SV009 triggers (default: 500).",
+    )
+    check_p.add_argument(
+        "--fail-on-warning",
+        action="store_true",
+        help="Exit 1 when warnings are found in addition to errors.",
+    )
+
+    exp_p = sub.add_parser("explain", help="List all rules (SV001–SV010) or explain one code.")
+    exp_p.add_argument("code", nargs="?", default=None, help="Rule code (e.g. SV001).")
+
+    sub.add_parser("init-ci", help="Print a ready-to-use GitHub Actions workflow snippet.")
+    return parser
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = _build_parser()
+    raw = list(sys.argv[1:] if argv is None else argv)
+    top_level = ("check", "explain", "init-ci", "-h", "--help", "--version")
+    if not raw or raw[0] not in top_level:
+        raw = ["check", *raw]
+
+    args = parser.parse_args(raw)
+
+    if args.command == "init-ci":
+        sys.stdout.write(_CI_SNIPPET)
+        return 0
+
+    if args.command == "explain":
+        if args.code:
+            detail = render_rule_detail(args.code)
+            if detail is None:
+                sys.stderr.write(f"Unknown rule code: {args.code}\n")
+                return 1
+            sys.stdout.write(detail + "\n")
+        else:
+            sys.stdout.write(render_rules_table() + "\n")
+        return 0
+
+    report = vet_skills(
+        args.path,
+        ignore_rules=set(args.ignore_rule),
+        max_description_tokens=args.max_desc_tokens,
+        max_body_lines=args.max_body_lines,
+    )
+
+    if args.format == "json":
+        rendered = render_json(report)
+    elif args.format == "markdown":
+        rendered = render_markdown(report)
+    elif args.format == "sarif":
+        rendered = render_sarif(report, version=__version__)
+    elif args.format == "html":
+        rendered = render_html(report, version=__version__)
+    else:
+        rendered = render_terminal(report)
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered + "\n", encoding="utf-8")
+    else:
+        sys.stdout.write(rendered + "\n")
+
+    has_err = any(f.severity is Severity.ERROR for f in report.findings)
+    has_warn = any(f.severity is Severity.WARNING for f in report.findings)
+    if has_err or (args.fail_on_warning and has_warn):
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

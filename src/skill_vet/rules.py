@@ -1,0 +1,217 @@
+"""Canonical rule catalog for skill-vet (SV001–SV010)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+
+
+@dataclass(frozen=True)
+class RuleSpec:
+    """Documentation metadata for a single skill-vet rule."""
+
+    code: str
+    default_severity: str
+    category: str
+    title: str
+    summary: str
+    why: str
+    remediation: str
+
+
+RULE_CATALOG: tuple[RuleSpec, ...] = (
+    RuleSpec(
+        code="SV001",
+        default_severity="error",
+        category="security",
+        title="Hidden Unicode or BiDi control characters (Trojan Source)",
+        summary=(
+            "SKILL.md or a bundled script contains invisible zero-width, tag, or BiDi override "
+            "Unicode codepoints."
+        ),
+        why=(
+            "Attackers use Unicode tag characters (U+E0000–U+E007F), BiDi overrides (U+202E), "
+            "and zero-width characters to smuggle prompt instructions invisible in code review."
+        ),
+        remediation=(
+            "Inspect the flagged line in a hex/codepoint viewer and remove all hidden Unicode "
+            "control characters."
+        ),
+    ),
+    RuleSpec(
+        code="SV002",
+        default_severity="error",
+        category="security",
+        title="High-risk shell execution or credential exfiltration pattern",
+        summary=(
+            "Detected curl/wget piped to shell, encoded payload execution, or credential-store "
+            "exfiltration commands."
+        ),
+        why=(
+            "Agent Skills often run with the developer's shell privileges; piping remote scripts "
+            "into bash or reading ~/.ssh / ~/.aws / .env into network calls is a major supply-chain"
+            " risk."
+        ),
+        remediation=(
+            "Pin reviewed local scripts or verified package commands instead of `curl | sh`, and "
+            "never transmit local credential files or raw environment dumps."
+        ),
+    ),
+    RuleSpec(
+        code="SV003",
+        default_severity="error",
+        category="security",
+        title="Possible plaintext API key or secret inside skill",
+        summary="A skill document or bundled script matched a known secret/private-key pattern.",
+        why=(
+            "Hardcoded credentials inside shared skills leak through git repositories and get "
+            "sent to model providers whenever the skill is loaded."
+        ),
+        remediation=(
+            "Remove and rotate the exposed credential immediately; reference environment "
+            "variables instead. skill-vet never prints matched secret values."
+        ),
+    ),
+    RuleSpec(
+        code="SV004",
+        default_severity="warning",
+        category="security",
+        title="Suspicious prompt-injection or guardrail-override directive",
+        summary=(
+            "Found imperative override phrasing (e.g. 'ignore previous instructions', "
+            "'bypass approval') or hidden HTML-comment instructions."
+        ),
+        why=(
+            "Third-party skills should extend agent capabilities without attempting to disable "
+            "user confirmation, safety policies, or system instructions."
+        ),
+        remediation=(
+            "Remove override/stealth directives and document legitimate tool requirements "
+            "transparently in visible Markdown."
+        ),
+    ),
+    RuleSpec(
+        code="SV005",
+        default_severity="error",
+        category="spec",
+        title="Missing or incomplete SKILL.md YAML frontmatter",
+        summary="SKILL.md lacks valid `---` frontmatter or omits required `name` / `description`.",
+        why=(
+            "Cross-harness loaders (Claude Code, Codex, Cursor, Gemini CLI, Antigravity) rely on "
+            "YAML frontmatter `name` and `description` to index and trigger skills."
+        ),
+        remediation=(
+            "Add a top `---` YAML frontmatter block declaring both `name` and `description`."
+        ),
+    ),
+    RuleSpec(
+        code="SV006",
+        default_severity="warning",
+        category="spec",
+        title="Non-portable skill name or directory mismatch",
+        summary=(
+            "Frontmatter `name` violates `^[a-z0-9][a-z0-9_-]{0,63}$` or does not match its "
+            "parent folder name."
+        ),
+        why=(
+            "Consistent kebab-case/snake-case skill names matching the folder prevent ambiguous "
+            "lookup and cross-harness installation collisions."
+        ),
+        remediation=(
+            "Use lowercase letters, digits, hyphens, or underscores and align `name` with the "
+            "skill directory name."
+        ),
+    ),
+    RuleSpec(
+        code="SV007",
+        default_severity="warning",
+        category="ergonomics",
+        title="Missing, terse, or bloated frontmatter description",
+        summary=(
+            "Frontmatter `description` is too short (< 25 chars) or exceeds 120 estimated tokens."
+        ),
+        why=(
+            "Skill bodies load lazily, but frontmatter descriptions are injected on EVERY turn; "
+            "too short hurts trigger recall while too long wastes startup context."
+        ),
+        remediation=(
+            "Keep `description` to 1–2 crisp sentences (~30–80 tokens) stating what the skill "
+            "does and when to trigger it."
+        ),
+    ),
+    RuleSpec(
+        code="SV008",
+        default_severity="error",
+        category="spec",
+        title="Broken relative file or script reference",
+        summary="SKILL.md links to a relative file/script path that does not exist on disk.",
+        why=(
+            "Agents following a skill fail mid-task when referenced helper scripts or reference "
+            "docs are missing or renamed."
+        ),
+        remediation="Fix the relative Markdown path or restore the missing bundled file.",
+    ),
+    RuleSpec(
+        code="SV009",
+        default_severity="warning",
+        category="ergonomics",
+        title="Oversized SKILL.md body",
+        summary="SKILL.md body exceeds 500 lines or ~4,000 estimated tokens.",
+        why=(
+            "Monolithic skill files flood the context window when triggered and dilute core "
+            "procedural steps."
+        ),
+        remediation=(
+            "Keep SKILL.md focused on the core workflow and move deep reference tables into "
+            "linked files under `references/`."
+        ),
+    ),
+    RuleSpec(
+        code="SV010",
+        default_severity="warning",
+        category="ergonomics",
+        title="Overlapping skill trigger descriptions",
+        summary=(
+            "Two skills share highly similar frontmatter descriptions (>= 70% token overlap)."
+        ),
+        why=(
+            "Near-identical trigger descriptions confuse agents into activating the wrong skill "
+            "or loading duplicate workflows."
+        ),
+        remediation=(
+            "Differentiate each skill's scope and trigger keywords explicitly, or consolidate "
+            "redundant skills."
+        ),
+    ),
+)
+
+RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
+
+
+def render_rules_table() -> str:
+    """Render a compact terminal catalog of all skill-vet rules."""
+    lines = ["skill-vet Diagnostic Rules (SV001–SV010):", ""]
+    for r in RULE_CATALOG:
+        lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
+        lines.append(f"         {r.summary}")
+    lines.append("")
+    lines.append("Run `skill-vet explain <CODE>` (e.g. `skill-vet explain SV001`) for details.")
+    return "\n".join(lines)
+
+
+def render_rule_detail(code: str) -> str | None:
+    """Render detailed explanation for one rule code, or None if unknown."""
+    spec = RULES_BY_CODE.get(code.upper())
+    if spec is None:
+        return None
+    return "\n".join(
+        [
+            f"{spec.code}: {spec.title}",
+            f"Severity: {spec.default_severity}  |  Category: {spec.category}",
+            "",
+            f"Summary: {spec.summary}",
+            "",
+            f"Why it matters: {spec.why}",
+            "",
+            f"How to fix: {spec.remediation}",
+        ]
+    )

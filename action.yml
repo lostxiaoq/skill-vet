@@ -1,0 +1,71 @@
+name: "skill-vet"
+description: "Security scanner and quality linter for Agent Skills (SKILL.md)."
+author: "lostxiaoq"
+branding:
+  icon: "lock"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Skill directory or skills root to scan."
+    required: false
+    default: "."
+  fail-on-warning:
+    description: "Fail the step when warning-level findings exist."
+    required: false
+    default: "false"
+  write-summary:
+    description: "Append Markdown report to GITHUB_STEP_SUMMARY."
+    required: false
+    default: "true"
+
+outputs:
+  grade:
+    description: "Overall skill health grade (A-F)."
+    value: ${{ steps.vet.outputs.grade }}
+  score:
+    description: "Overall health score (0-100)."
+    value: ${{ steps.vet.outputs.score }}
+  errors:
+    description: "Count of security/spec errors."
+    value: ${{ steps.vet.outputs.errors }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Setup Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: "3.12"
+    - name: Run skill-vet
+      id: vet
+      shell: bash
+      env:
+        SV_ACTION_PATH: ${{ github.action_path }}
+        SV_PATH: ${{ inputs.path }}
+        SV_FAIL_ON_WARNING: ${{ inputs.fail-on-warning }}
+        SV_WRITE_SUMMARY: ${{ inputs.write-summary }}
+      run: |
+        set -euo pipefail
+        ARGS=(check "${SV_PATH}")
+        if [ "${SV_FAIL_ON_WARNING}" = "true" ]; then
+          ARGS+=(--fail-on-warning)
+        fi
+        JSON_OUT="$(mktemp)"
+        MD_OUT="$(mktemp)"
+        set +e
+        PYTHONPATH="${SV_ACTION_PATH}/src" python3 -m skill_vet "${ARGS[@]}" --format json --output "${JSON_OUT}"
+        EXIT_CODE=$?
+        PYTHONPATH="${SV_ACTION_PATH}/src" python3 -m skill_vet "${ARGS[@]}" --format markdown --output "${MD_OUT}" || true
+        set -e
+        if [ "${SV_WRITE_SUMMARY}" = "true" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          cat "${MD_OUT}" >> "${GITHUB_STEP_SUMMARY}"
+        fi
+        python3 - "${JSON_OUT}" <<'PY' >> "${GITHUB_OUTPUT}"
+        import json, sys
+        data = json.load(open(sys.argv[1], encoding="utf-8"))["summary"]
+        print(f"grade={data['grade']}")
+        print(f"score={data['health_score']}")
+        print(f"errors={data['errors']}")
+        PY
+        exit "${EXIT_CODE}"

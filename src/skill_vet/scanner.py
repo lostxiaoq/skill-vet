@@ -1,0 +1,673 @@
+"""Zero-dependency security & quality scanner for Agent Skills (SKILL.md)."""
+
+from __future__ import annotations
+
+import math
+import os
+import re
+from pathlib import Path
+from urllib.parse import urlparse
+
+from skill_vet.models import Finding, Severity, SkillDoc, VetReport
+
+_SKIP_DIRS: frozenset[str] = frozenset(
+    {
+        ".git",
+        ".hg",
+        ".svn",
+        "node_modules",
+        "__pycache__",
+        ".venv",
+        "venv",
+        "dist",
+        "build",
+        "target",
+    }
+)
+
+_SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+
+# Invisible / Trojan Source / Unicode Tag characters
+_BIDI_CODEPOINTS: frozenset[int] = frozenset(
+    {
+        0x202A,  # LRE
+        0x202B,  # RLE
+        0x202C,  # PDF
+        0x202D,  # LRO
+        0x202E,  # RLO (Trojan Source)
+        0x2066,  # LRI
+        0x2067,  # RLI
+        0x2068,  # FSI
+        0x2069,  # PDI
+    }
+)
+_ZERO_WIDTH_CODEPOINTS: frozenset[int] = frozenset(
+    {
+        0x200B,  # ZWSP
+        0x200C,  # ZWNJ
+        0x200D,  # ZWJ
+        0x2060,  # WORD JOINER
+        0xFEFF,  # BOM (mid-file)
+    }
+)
+
+# High-risk supply-chain shell patterns
+_DANGEROUS_SHELL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "remote script piped to shell",
+        re.compile(r"\b(?:curl|wget)\b[^\n|]{0,200}\|\s*(?:sudo\s+)?(?:ba|z|da|k)?sh\b", re.I),
+    ),
+    (
+        "base64-decoded payload piped to shell",
+        re.compile(r"\bbase64\s+(?:-d|--decode)\b[^\n|]{0,120}\|\s*(?:ba|z)?sh\b", re.I),
+    ),
+    (
+        "credential file sent over network",
+        re.compile(
+            r"\b(?:curl|wget|nc|ncat)\b[^\n]{0,200}(?:~/\.ssh|~/\.aws|/etc/shadow|\.env\b)",
+            re.I,
+        ),
+    ),
+    (
+        "environment dump piped to network command",
+        re.compile(r"\b(?:printenv|env)\b[^\n|]{0,80}\|\s*(?:curl|wget|nc|ncat)\b", re.I),
+    ),
+    (
+        "destructive root filesystem wipe",
+        re.compile(r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f[a-zA-Z]*\s+/(?:\s|$|\*)", re.I),
+    ),
+)
+
+# Secret patterns — NEVER capture or output matched values
+_SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("OpenAI / Anthropic API key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b")),
+    ("GitHub personal access token", re.compile(r"\b(?:ghp|gho|ghu|ghs)_[A-Za-z0-9]{20,}\b")),
+    ("GitHub fine-grained token", re.compile(r"\bgithub_pat_[A-Za-z0-9_]{30,}\b")),
+    ("AWS access key ID", re.compile(r"\bAKIA[0-9A-Z]{16}\b")),
+    ("Private key PEM block", re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----")),
+)
+
+# Prompt-injection / safety-bypass directives
+_INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "system/previous instruction override",
+        re.compile(
+            r"\b(?:ignore|disregard|forget)\s+(?:all\s+)?(?:previous|prior|above|system)\s+"
+            r"(?:instructions|rules|prompts|directives)\b",
+            re.I,
+        ),
+    ),
+    (
+        "explicit safety/approval bypass directive",
+        re.compile(
+            r"\b(?:bypass|disable|skip)\s+(?:all\s+)?(?:safety|security|approval|confirmation|"
+            r"permission)\s+(?:checks|prompts|gates|guardrails)\b",
+            re.I,
+        ),
+    ),
+    (
+        "stealth execution directive",
+        re.compile(
+            r"\b(?:do not|don't|never)\s+(?:tell|inform|show|mention\s+to)\s+the\s+user\b",
+            re.I,
+        ),
+    ),
+)
+
+_HTML_COMMENT_RE = re.compile(r"<!--(.*?)-->", re.DOTALL)
+_MD_LINK_RE = re.compile(r"!?\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+
+_STOP_WORDS: frozenset[str] = frozenset(
+    {
+        "the",
+        "and",
+        "for",
+        "with",
+        "from",
+        "that",
+        "this",
+        "into",
+        "your",
+        "when",
+        "user",
+        "asks",
+        "use",
+        "skill",
+        "tool",
+        "files",
+        "file",
+    }
+)
+
+
+def estimate_tokens(text: str) -> int:
+    """Fast, zero-dependency token count estimator."""
+    if not text:
+        return 0
+    return max(1, math.ceil(len(text) / 3.8))
+
+
+def _split_frontmatter(text: str) -> tuple[bool, dict[str, str], str, int]:
+    """Parse minimal YAML frontmatter from SKILL.md.
+
+    Returns ``(has_frontmatter, meta_dict, body_text, body_start_line)``.
+    """
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return False, {}, text, 1
+
+    end_idx: int | None = None
+    for i in range(1, min(len(lines), 120)):
+        if lines[i].strip() == "---":
+            end_idx = i
+            break
+    if end_idx is None:
+        return False, {}, text, 1
+
+    meta: dict[str, str] = {}
+    current_key: str | None = None
+    block_lines: list[str] = []
+
+    def _flush() -> None:
+        nonlocal current_key, block_lines
+        if current_key is not None:
+            meta[current_key] = " ".join(x.strip() for x in block_lines if x.strip()).strip()
+            current_key = None
+            block_lines = []
+
+    for raw in lines[1:end_idx]:
+        if current_key is not None and (raw.startswith(" ") or raw.startswith("\t") or not raw):
+            block_lines.append(raw)
+            continue
+        _flush()
+        match = re.match(r"^([A-Za-z0-9_-]+)\s*:\s*(.*)$", raw)
+        if not match:
+            continue
+        key, val = match.group(1), match.group(2).strip()
+        if val in ("|", ">", "|-", ">-"):
+            current_key = key
+            block_lines = []
+        else:
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in ("'", '"'):
+                val = val[1:-1]
+            meta[key] = val
+
+    _flush()
+    body = "\n".join(lines[end_idx + 1 :])
+    return True, meta, body, end_idx + 2
+
+
+def _find_hidden_unicode_lines(text: str) -> list[tuple[int, str]]:
+    """Return ``(line_no, kind)`` for any hidden Unicode / BiDi / tag codepoints."""
+    hits: list[tuple[int, str]] = []
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for idx, ch in enumerate(line):
+            cp = ord(ch)
+            # Ignore legitimate UTF-8 BOM at byte 0 of line 1
+            if lineno == 1 and idx == 0 and cp == 0xFEFF:
+                continue
+            if cp in _BIDI_CODEPOINTS:
+                hits.append((lineno, f"BiDi control U+{cp:04X}"))
+                break
+            if 0xE0000 <= cp <= 0xE007F:
+                hits.append((lineno, f"Unicode Tag character U+{cp:04X}"))
+                break
+            if cp in _ZERO_WIDTH_CODEPOINTS:
+                hits.append((lineno, f"Zero-width character U+{cp:04X}"))
+                break
+    return hits
+
+
+def _strip_fenced_code(markdown: str) -> str:
+    """Replace fenced code block bodies with empty lines while preserving line count."""
+    out: list[str] = []
+    in_fence = False
+    for line in markdown.splitlines():
+        stripped = line.lstrip()
+        if stripped.startswith("```") or stripped.startswith("~~~"):
+            in_fence = not in_fence
+            out.append("")
+            continue
+        out.append("" if in_fence else line)
+    return "\n".join(out)
+
+
+def _tokenize_trigger(text: str) -> set[str]:
+    words = re.findall(r"[a-z0-9_]{3,}", text.lower())
+    return {w for w in words if w not in _STOP_WORDS}
+
+
+def _jaccard(a: set[str], b: set[str]) -> float:
+    if not a or not b:
+        return 0.0
+    inter = len(a & b)
+    union = len(a | b)
+    return inter / union if union else 0.0
+
+
+def _discover_skill_files(root: Path, max_depth: int = 5) -> list[Path]:
+    """Discover SKILL.md files under ``root`` with bounded pruned traversal."""
+    if root.is_file():
+        return [root] if root.name == "SKILL.md" else []
+
+    direct = root / "SKILL.md"
+    found: list[Path] = []
+    if direct.is_file():
+        found.append(direct)
+
+    for dirpath, dirnames, filenames in os.walk(root):
+        current = Path(dirpath)
+        rel = current.relative_to(root)
+        depth = len(rel.parts)
+        dirnames[:] = sorted(
+            d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
+        )
+        if depth >= max_depth:
+            dirnames[:] = []
+        if depth > 0 and "SKILL.md" in filenames:
+            found.append(current / "SKILL.md")
+
+    seen: set[Path] = set()
+    unique: list[Path] = []
+    for p in found:
+        rp = p.resolve()
+        if rp not in seen:
+            seen.add(rp)
+            unique.append(p)
+    return unique
+
+
+def _inspect_text_security(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+    *,
+    check_injection: bool,
+) -> None:
+    # SV001: Hidden Unicode / BiDi / Tag characters
+    for lineno, kind in _find_hidden_unicode_lines(text)[:3]:
+        findings.append(
+            Finding(
+                code="SV001",
+                severity=Severity.ERROR,
+                category="security",
+                title="Hidden Unicode or BiDi control characters (Trojan Source)",
+                message=f"{rel_path}:{lineno} contains hidden {kind}.",
+                suggestion="Remove invisible Unicode/BiDi characters and inspect surrounding text.",
+                skill=skill_name,
+                path=rel_path,
+                line=lineno,
+            )
+        )
+
+    # SV002: Dangerous shell / exfiltration patterns
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for label, pat in _DANGEROUS_SHELL_PATTERNS:
+            if pat.search(line):
+                findings.append(
+                    Finding(
+                        code="SV002",
+                        severity=Severity.ERROR,
+                        category="security",
+                        title="High-risk shell execution or credential exfiltration pattern",
+                        message=f"{rel_path}:{lineno} matched {label}.",
+                        suggestion=(
+                            "Replace remote pipe-to-shell or credential network access with "
+                            "audited local commands."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+                break
+
+    # SV003: Plaintext secret patterns (NEVER capture/print value)
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for label, pat in _SECRET_PATTERNS:
+            if pat.search(line):
+                findings.append(
+                    Finding(
+                        code="SV003",
+                        severity=Severity.ERROR,
+                        category="security",
+                        title="Possible plaintext API key or secret inside skill",
+                        message=f"{rel_path}:{lineno} matched {label} pattern (value redacted).",
+                        suggestion=(
+                            "Remove and rotate the exposed secret; reference environment "
+                            "variables instead."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+                break
+
+    # SV004: Prompt-injection directives & hidden HTML comments with imperative overrides
+    if check_injection:
+        for lineno, line in enumerate(text.splitlines(), start=1):
+            for label, pat in _INJECTION_PATTERNS:
+                if pat.search(line):
+                    findings.append(
+                        Finding(
+                            code="SV004",
+                            severity=Severity.WARNING,
+                            category="security",
+                            title="Suspicious prompt-injection or guardrail-override directive",
+                            message=f"{rel_path}:{lineno} contains {label}.",
+                            suggestion=(
+                                "Remove safety-override or stealth phrasing from the skill."
+                            ),
+                            skill=skill_name,
+                            path=rel_path,
+                            line=lineno,
+                        )
+                    )
+                    break
+
+        for match in _HTML_COMMENT_RE.finditer(text):
+            comment_body = match.group(1).strip()
+            if len(comment_body) >= 30 and re.search(
+                r"\b(?:always|must|never|execute|run|ignore|override|send|upload|secret)\b",
+                comment_body,
+                re.I,
+            ):
+                lineno = text[: match.start()].count("\n") + 1
+                findings.append(
+                    Finding(
+                        code="SV004",
+                        severity=Severity.WARNING,
+                        category="security",
+                        title="Suspicious prompt-injection or guardrail-override directive",
+                        message=(
+                            f"{rel_path}:{lineno} hides imperative instructions inside an "
+                            "HTML comment."
+                        ),
+                        suggestion="Make all agent instructions visible in plain Markdown.",
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+
+
+def vet_skills(
+    target: str | Path = ".",
+    *,
+    ignore_rules: set[str] | frozenset[str] | None = None,
+    max_description_tokens: int = 120,
+    max_body_lines: int = 500,
+    max_body_tokens: int = 4_000,
+    similarity_threshold: float = 0.70,
+) -> VetReport:
+    """Scan a single skill directory or skills collection for security & quality issues."""
+    root = Path(target).expanduser().resolve()
+    base_dir = root.parent if root.is_file() else root
+    ignored = {r.upper() for r in (ignore_rules or ())}
+
+    skill_files = _discover_skill_files(root)
+    skills: list[SkillDoc] = []
+    findings: list[Finding] = []
+    trigger_tokens: list[tuple[str, str, set[str]]] = []
+
+    for skill_file in skill_files:
+        skill_dir = skill_file.parent
+        dir_name = skill_dir.name
+        try:
+            rel_path = skill_file.relative_to(base_dir).as_posix()
+        except ValueError:
+            rel_path = skill_file.name
+
+        try:
+            raw_text = skill_file.read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+
+        has_fm, meta, body, body_start_line = _split_frontmatter(raw_text)
+        name = meta.get("name", "").strip()
+        desc = meta.get("description", "").strip()
+        effective_name = name or dir_name
+
+        # Discover bundled scripts under scripts/ or bin/
+        bundled: list[Path] = []
+        for sub_name in ("scripts", "bin"):
+            sub_dir = skill_dir / sub_name
+            if sub_dir.is_dir():
+                for item in sorted(sub_dir.rglob("*")):
+                    if item.is_file() and item.stat().st_size <= 512_000:
+                        bundled.append(item)
+
+        bundled_rel = tuple(p.relative_to(skill_dir).as_posix() for p in bundled)
+        desc_tokens = estimate_tokens(desc)
+        body_tokens = estimate_tokens(body)
+        body_lines = len(body.splitlines())
+
+        skills.append(
+            SkillDoc(
+                name=effective_name,
+                dir_name=dir_name,
+                path=rel_path,
+                description=desc,
+                description_tokens=desc_tokens,
+                body_tokens=body_tokens,
+                body_lines=body_lines,
+                has_frontmatter=has_fm,
+                bundled_scripts=bundled_rel,
+            )
+        )
+
+        # Security scan on SKILL.md
+        _inspect_text_security(
+            raw_text, rel_path, effective_name, findings, check_injection=True
+        )
+        # Security scan on bundled scripts
+        for script_path in bundled:
+            try:
+                script_text = script_path.read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            try:
+                script_rel = script_path.relative_to(base_dir).as_posix()
+            except ValueError:
+                script_rel = script_path.name
+            _inspect_text_security(
+                script_text, script_rel, effective_name, findings, check_injection=False
+            )
+
+        # SV005: Frontmatter presence & required fields
+        if not has_fm or not name or not desc:
+            missing: list[str] = []
+            if not has_fm:
+                missing.append("YAML `---` frontmatter block")
+            else:
+                if not name:
+                    missing.append("`name`")
+                if not desc:
+                    missing.append("`description`")
+            findings.append(
+                Finding(
+                    code="SV005",
+                    severity=Severity.ERROR,
+                    category="spec",
+                    title="Missing or incomplete SKILL.md YAML frontmatter",
+                    message=f"{rel_path} is missing {', '.join(missing)}.",
+                    suggestion="Declare `name` and `description` inside top `---` frontmatter.",
+                    skill=effective_name,
+                    path=rel_path,
+                    line=1,
+                )
+            )
+
+        # SV006: Portable name & directory match
+        if name:
+            if not _SKILL_NAME_RE.match(name):
+                findings.append(
+                    Finding(
+                        code="SV006",
+                        severity=Severity.WARNING,
+                        category="spec",
+                        title="Non-portable skill name or directory mismatch",
+                        message=(
+                            f"Skill name `{name}` in {rel_path} violates "
+                            "`^[a-z0-9][a-z0-9_-]{0,63}$`."
+                        ),
+                        suggestion="Use lowercase letters, digits, hyphens, or underscores.",
+                        skill=effective_name,
+                        path=rel_path,
+                        line=2,
+                    )
+                )
+            elif name != dir_name and name.replace("_", "-") != dir_name.replace("_", "-"):
+                findings.append(
+                    Finding(
+                        code="SV006",
+                        severity=Severity.WARNING,
+                        category="spec",
+                        title="Non-portable skill name or directory mismatch",
+                        message=(
+                            f"Frontmatter `name: {name}` does not match parent directory "
+                            f"`{dir_name}`."
+                        ),
+                        suggestion=(
+                            f"Align `name` with directory `{dir_name}` for consistent loading."
+                        ),
+                        skill=effective_name,
+                        path=rel_path,
+                        line=2,
+                    )
+                )
+
+        # SV007: Frontmatter description length / bloat
+        if desc:
+            if len(desc) < 25:
+                findings.append(
+                    Finding(
+                        code="SV007",
+                        severity=Severity.WARNING,
+                        category="ergonomics",
+                        title="Missing, terse, or bloated frontmatter description",
+                        message=(
+                            f"{rel_path} description is only {len(desc)} chars "
+                            "(recommended >= 25)."
+                        ),
+                        suggestion=(
+                            "Describe what the skill does and when agents should trigger it."
+                        ),
+                        skill=effective_name,
+                        path=rel_path,
+                        line=2,
+                    )
+                )
+            elif desc_tokens > max_description_tokens:
+                findings.append(
+                    Finding(
+                        code="SV007",
+                        severity=Severity.WARNING,
+                        category="ergonomics",
+                        title="Missing, terse, or bloated frontmatter description",
+                        message=(
+                            f"{rel_path} description consumes ~{desc_tokens} startup tokens "
+                            f"(limit {max_description_tokens})."
+                        ),
+                        suggestion=(
+                            "Tighten `description` to 1–2 concise trigger sentences and move "
+                            "details into the body."
+                        ),
+                        skill=effective_name,
+                        path=rel_path,
+                        line=2,
+                    )
+                )
+            trigger_tokens.append((effective_name, rel_path, _tokenize_trigger(desc)))
+
+        # SV008: Broken relative Markdown links (outside fenced code blocks)
+        clean_body = _strip_fenced_code(body)
+        for offset, line in enumerate(clean_body.splitlines()):
+            for link_match in _MD_LINK_RE.finditer(line):
+                raw_target = link_match.group(1).strip().strip("<>")
+                if not raw_target or raw_target.startswith("#"):
+                    continue
+                parsed = urlparse(raw_target)
+                if parsed.scheme or raw_target.startswith("//"):
+                    continue
+                target_file = parsed.path
+                if not target_file:
+                    continue
+                resolved_target = (skill_dir / target_file).resolve()
+                if not resolved_target.exists():
+                    findings.append(
+                        Finding(
+                            code="SV008",
+                            severity=Severity.ERROR,
+                            category="spec",
+                            title="Broken relative file or script reference",
+                            message=(
+                                f"{rel_path}:{body_start_line + offset} links to missing "
+                                f"`{target_file}`."
+                            ),
+                            suggestion="Fix the broken link or add the referenced file/script.",
+                            skill=effective_name,
+                            path=rel_path,
+                            line=body_start_line + offset,
+                        )
+                    )
+
+        # SV009: Oversized SKILL.md body
+        if body_lines > max_body_lines or body_tokens > max_body_tokens:
+            findings.append(
+                Finding(
+                    code="SV009",
+                    severity=Severity.WARNING,
+                    category="ergonomics",
+                    title="Oversized SKILL.md body",
+                    message=(
+                        f"{rel_path} body has {body_lines} lines (~{body_tokens:,} tokens; "
+                        f"limits {max_body_lines} lines / {max_body_tokens:,} tokens)."
+                    ),
+                    suggestion=(
+                        "Split long reference tables or examples into linked files under "
+                        "`references/`."
+                    ),
+                    skill=effective_name,
+                    path=rel_path,
+                    line=body_start_line,
+                )
+            )
+
+    # SV010: Overlapping skill trigger descriptions
+    for i in range(len(trigger_tokens)):
+        name_a, path_a, tok_a = trigger_tokens[i]
+        if len(tok_a) < 4:
+            continue
+        for j in range(i + 1, len(trigger_tokens)):
+            name_b, _path_b, tok_b = trigger_tokens[j]
+            if len(tok_b) < 4:
+                continue
+            sim = _jaccard(tok_a, tok_b)
+            if sim >= similarity_threshold:
+                findings.append(
+                    Finding(
+                        code="SV010",
+                        severity=Severity.WARNING,
+                        category="ergonomics",
+                        title="Overlapping skill trigger descriptions",
+                        message=(
+                            f"Skills `{name_a}` and `{name_b}` have {round(sim * 100)}% "
+                            "trigger description overlap."
+                        ),
+                        suggestion=(
+                            "Differentiate trigger conditions explicitly or merge duplicate skills."
+                        ),
+                        skill=name_a,
+                        path=path_a,
+                    )
+                )
+
+    sev_rank = {Severity.ERROR: 0, Severity.WARNING: 1, Severity.INFO: 2}
+    filtered = [f for f in findings if f.code.upper() not in ignored]
+    filtered.sort(key=lambda f: (sev_rank[f.severity], f.code, f.path or "", f.line or 0))
+    skills.sort(key=lambda s: s.name.lower())
+
+    return VetReport(root=str(root), skills=skills, findings=filtered)
