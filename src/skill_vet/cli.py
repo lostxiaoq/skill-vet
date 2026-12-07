@@ -10,6 +10,12 @@ from pathlib import Path
 from skill_vet import __version__
 from skill_vet.badge import render_badge_json, render_badge_svg
 from skill_vet.config import load_project_config
+from skill_vet.fixer import (
+    AUTO_FIXABLE_RULES,
+    fix_skills,
+    render_fix_json,
+    render_fix_terminal,
+)
 from skill_vet.models import Severity
 from skill_vet.render import (
     render_html,
@@ -129,6 +135,35 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Ignore .skill-vet.toml and pyproject.toml defaults.",
     )
 
+    fix_p = sub.add_parser(
+        "fix",
+        help="Deterministically fix SV001 (hidden Unicode), SV005 (frontmatter), and SV006 (name).",
+    )
+    fix_p.add_argument("path", nargs="?", default=".", help="Path to skill or skills root.")
+    fix_p.add_argument(
+        "--write",
+        action="store_true",
+        help="Write fixes atomically to disk (default is dry-run preview).",
+    )
+    fix_p.add_argument(
+        "--diff",
+        action="store_true",
+        help="Include unified diffs in terminal output.",
+    )
+    fix_p.add_argument(
+        "--format",
+        choices=("terminal", "json"),
+        default="terminal",
+        help="Output format (default: terminal).",
+    )
+    fix_p.add_argument(
+        "--rule",
+        action="append",
+        default=[],
+        metavar="CODE",
+        help="Limit fixes to specific auto-fixable rule(s): SV001, SV005, SV006 (repeatable).",
+    )
+
     exp_p = sub.add_parser("explain", help="List all rules (SV001–SV010) or explain one code.")
     exp_p.add_argument("code", nargs="?", default=None, help="Rule code (e.g. SV001).")
 
@@ -139,7 +174,7 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     raw = list(sys.argv[1:] if argv is None else argv)
-    top_level = ("check", "badge", "explain", "init-ci", "-h", "--help", "--version")
+    top_level = ("check", "fix", "badge", "explain", "init-ci", "-h", "--help", "--version")
     if not raw or raw[0] not in top_level:
         raw = ["check", *raw]
 
@@ -158,6 +193,28 @@ def main(argv: Sequence[str] | None = None) -> int:
             sys.stdout.write(detail + "\n")
         else:
             sys.stdout.write(render_rules_table() + "\n")
+        return 0
+
+    if args.command == "fix":
+        requested_rules: set[str] | None = None
+        if args.rule:
+            normalized = {r.upper() for r in args.rule}
+            unknown = sorted(normalized - AUTO_FIXABLE_RULES)
+            if unknown:
+                supported = ", ".join(sorted(AUTO_FIXABLE_RULES))
+                sys.stderr.write(
+                    f"Non-auto-fixable or unknown rule(s): {', '.join(unknown)}. "
+                    f"Supported: {supported}\n"
+                )
+                return 2
+            requested_rules = normalized
+        fix_report = fix_skills(args.path, write=args.write, rules=requested_rules)
+        rendered = (
+            render_fix_json(fix_report)
+            if args.format == "json"
+            else render_fix_terminal(fix_report, show_diff=args.diff)
+        )
+        sys.stdout.write(rendered + "\n")
         return 0
 
     cfg = None if args.no_config else load_project_config(args.path)

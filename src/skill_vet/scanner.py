@@ -198,9 +198,10 @@ def _split_frontmatter(text: str) -> tuple[bool, dict[str, str], str, int]:
 
     Returns ``(has_frontmatter, meta_dict, body_text, body_start_line)``.
     """
-    lines = text.splitlines()
+    text_no_bom = text[1:] if text.startswith("\ufeff") else text
+    lines = text_no_bom.splitlines()
     if not lines or lines[0].strip() != "---":
-        return False, {}, text, 1
+        return False, {}, text_no_bom, 1
 
     end_idx: int | None = None
     for i in range(1, min(len(lines), 120)):

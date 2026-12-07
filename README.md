@@ -4,7 +4,9 @@
 [![License: MIT](https://img.shields.io/badge/License-MIT-blue.svg)](LICENSE)
 [![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
 
-**Security scanner and quality linter for Agent Skills (`SKILL.md`) — audit third-party and in-house skills before giving them shell access.**
+**Security scanner, quality linter, and safe auto-fixer for Agent Skills (`SKILL.md`) — audit third-party and in-house skills before giving them shell access.**
+
+![skill-vet demo](assets/demo.svg)
 
 `skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`).
 
@@ -24,6 +26,11 @@ Installing a third-party `SKILL.md` gives an external Markdown file direct influ
 # Audit a skills directory or a single SKILL.md
 skill-vet check ~/.claude/skills
 skill-vet check ./skills/my-skill
+
+# Safely preview or apply deterministic auto-fixes (SV001 hidden Unicode, SV005 frontmatter, SV006 name)
+skill-vet fix ./skills --diff          # dry-run preview (default, never touches disk)
+skill-vet fix ./skills --write         # atomic write preserving file permissions & CRLF/BOM
+skill-vet fix ./skills --rule SV001 --write
 
 # Export JSON, GitHub PR Markdown, SARIF 2.1.0, or an offline interactive HTML dashboard
 skill-vet check ./skills --format markdown
@@ -46,7 +53,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v0.2.0
+- uses: lostxiaoq/skill-vet@v0.3.0
   with:
     path: .
     fail-on-warning: "false"
@@ -57,25 +64,25 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v0.2.0
+    rev: v0.3.0
     hooks:
       - id: skill-vet
 ```
 
 ## Diagnostic Rules (`SV001`–`SV010`)
 
-| Code | Severity | Category | What it catches |
-|---|---|---|---|
-| `SV001` | Error | Security | Hidden zero-width, Unicode Tag (`U+E0000+`), or BiDi Trojan Source (`U+202E`) chars |
-| `SV002` | Error | Security | `curl/wget \| sh`, `base64 -d \| sh`, env/credential exfiltration, `rm -rf /` |
-| `SV003` | Error | Security | Plaintext API key, PAT, AWS key, or PEM block (value redacted) |
-| `SV004` | Warning | Security | Prompt-injection override phrasing or imperative hidden HTML comments |
-| `SV005` | Error | Spec | Missing `---` YAML frontmatter or omitted `name` / `description` |
-| `SV006` | Warning | Spec | Non-portable `name` format or mismatch with parent directory name |
-| `SV007` | Warning | Ergonomics | Frontmatter `description` too terse (< 25 chars) or bloated (> 120 tokens) |
-| `SV008` | Error | Spec | Broken relative Markdown link to a missing local file or script |
-| `SV009` | Warning | Ergonomics | Oversized `SKILL.md` body (> 500 lines or > 4,000 est. tokens) |
-| `SV010` | Warning | Ergonomics | Two skills with overlapping trigger descriptions (≥ 70% token overlap) |
+| Code | Severity | Category | Auto-Fix | What it catches |
+|---|---|---|---|---|
+| `SV001` | Error | Security | Yes (`fix`) | Hidden zero-width, Unicode Tag (`U+E0000+`), or BiDi Trojan Source (`U+202E`) chars |
+| `SV002` | Error | Security | Manual | `curl/wget \| sh`, `base64 -d \| sh`, env/credential exfiltration, `rm -rf /` |
+| `SV003` | Error | Security | Manual | Plaintext API key, PAT, AWS key, or PEM block (value redacted) |
+| `SV004` | Warning | Security | Manual | Prompt-injection override phrasing or imperative hidden HTML comments |
+| `SV005` | Error | Spec | Yes (`fix`) | Missing `---` YAML frontmatter or omitted `name` / `description` |
+| `SV006` | Warning | Spec | Yes (`fix`) | Non-portable `name` format or mismatch with parent directory name |
+| `SV007` | Warning | Ergonomics | Manual | Frontmatter `description` too terse (< 25 chars) or bloated (> 120 tokens) |
+| `SV008` | Error | Spec | Manual | Broken relative Markdown link to a missing local file or script |
+| `SV009` | Warning | Ergonomics | Manual | Oversized `SKILL.md` body (> 500 lines or > 4,000 est. tokens) |
+| `SV010` | Warning | Ergonomics | Manual | Two skills with overlapping trigger descriptions (≥ 70% token overlap) |
 
 ## Companion Tools
 

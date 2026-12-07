@@ -1,0 +1,56 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="840" height="440" viewBox="0 0 840 440" role="img" aria-label="skill-vet check and safe auto-fix terminal demo">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <style>
+      .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 13px; }
+      .title { font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif; font-size: 12px; fill: #8b949e; }
+      .cmd { fill: #e6edf3; font-weight: 600; }
+      .prompt { fill: #58a6ff; font-weight: 700; }
+      .dim { fill: #8b949e; }
+      .err { fill: #f85149; font-weight: 700; }
+      .warn { fill: #d29922; font-weight: 700; }
+      .ok { fill: #3fb950; font-weight: 700; }
+      .cyan { fill: #79c0ff; }
+      .badge-bg { fill: #21262d; stroke: #30363d; stroke-width: 1; }
+    </style>
+  </defs>
+
+  <rect x="0" y="0" width="840" height="440" rx="12" fill="url(#bg)" stroke="#30363d" stroke-width="1.5"/>
+
+  <!-- Window chrome -->
+  <rect x="0" y="0" width="840" height="34" rx="12" fill="#161b22"/>
+  <rect x="0" y="22" width="840" height="12" fill="#161b22"/>
+  <line x1="0" y1="34" x2="840" y2="34" stroke="#30363d" stroke-width="1"/>
+  <circle cx="20" cy="17" r="5.5" fill="#ff5f56"/>
+  <circle cx="38" cy="17" r="5.5" fill="#ffbd2e"/>
+  <circle cx="56" cy="17" r="5.5" fill="#27c93f"/>
+  <text x="420" y="21" text-anchor="middle" class="title">skill-vet v0.3.0 — Agent Skills Security Scanner &amp; Safe Auto-Fixer</text>
+
+  <!-- Step 1: check -->
+  <text x="24" y="64" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">skill-vet check ./skills</tspan></text>
+  <text x="24" y="88" class="mono"><tspan class="dim">Scanned 3 skills | Startup description budget: 142 est. tokens | Grade:</tspan> <tspan class="err">D (45/100)</tspan></text>
+
+  <text x="24" y="116" class="mono"><tspan class="err">ERROR</tspan>   <tspan class="cyan">SV001</tspan>  <tspan class="cmd">deploy-guard/SKILL.md:4</tspan> <tspan class="dim">— hidden BiDi control U+202E (Trojan Source)</tspan></text>
+  <text x="24" y="136" class="mono"><tspan class="err">ERROR</tspan>   <tspan class="cyan">SV002</tspan>  <tspan class="cmd">deploy-guard/scripts/setup.sh:2</tspan> <tspan class="dim">— remote script piped to shell (curl | bash)</tspan></text>
+  <text x="24" y="156" class="mono"><tspan class="err">ERROR</tspan>   <tspan class="cyan">SV005</tspan>  <tspan class="cmd">deploy-guard/SKILL.md:1</tspan> <tspan class="dim">— missing YAML --- frontmatter block</tspan></text>
+  <text x="24" y="176" class="mono"><tspan class="warn">WARN</tspan>    <tspan class="cyan">SV006</tspan>  <tspan class="cmd">log-triage/SKILL.md:2</tspan> <tspan class="dim">— non-portable name `Log Triage!` != `log-triage`</tspan></text>
+
+  <!-- Divider -->
+  <line x1="24" y1="196" x2="816" y2="196" stroke="#21262d" stroke-width="1"/>
+
+  <!-- Step 2: fix --write -->
+  <text x="24" y="224" class="mono"><tspan class="prompt">$</tspan> <tspan class="cmd">skill-vet fix ./skills --write</tspan></text>
+  <text x="24" y="248" class="mono"><tspan class="ok">skill-vet fix [APPLIED]</tspan> <tspan class="dim">— Files fixed: 2 | Actions: 3 (atomic os.replace)</tspan></text>
+  <text x="24" y="274" class="mono"><tspan class="cmd">• deploy-guard/SKILL.md</tspan> <tspan class="ok">(fixed)</tspan></text>
+  <text x="42" y="294" class="mono"><tspan class="cyan">[SV001]</tspan> <tspan class="dim">Stripped 2 hidden Unicode/BiDi/Tag character(s)</tspan></text>
+  <text x="42" y="314" class="mono"><tspan class="cyan">[SV005]</tspan> <tspan class="dim">Added YAML frontmatter with `name: deploy-guard` and `description`</tspan></text>
+  <text x="24" y="338" class="mono"><tspan class="cmd">• log-triage/SKILL.md</tspan> <tspan class="ok">(fixed)</tspan></text>
+  <text x="42" y="358" class="mono"><tspan class="cyan">[SV006]</tspan> <tspan class="dim">Normalized skill name `Log Triage!` -&gt; `log-triage`</tspan></text>
+
+  <!-- Safety footer box -->
+  <rect x="24" y="378" width="792" height="40" rx="6" class="badge-bg"/>
+  <text x="40" y="402" class="mono"><tspan class="ok">SAFE BY DESIGN:</tspan> <tspan class="dim">SV002/SV003/SV004 (shell, secrets, prompt injection) are NEVER auto-edited — human review enforced.</tspan></text>
+</svg>

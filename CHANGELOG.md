@@ -2,6 +2,18 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [0.3.0] - 2026-12-07
+
+### Added
+- **Safe deterministic auto-fixer (`skill-vet fix`)**:
+  - Neutralizes `SV001` (strips invisible zero-width, BiDi Trojan Source, and Unicode Tag characters across `SKILL.md` and bundled text scripts), repairs `SV005` (scaffolds missing YAML frontmatter or omitted `name`/`description`), and normalizes `SV006` (aligns non-portable skill names with parent directory names).
+  - Dry-run by default with optional `--diff` unified diffs and `--format json`; explicit `--write` performs atomic same-directory temp-file swaps via `os.replace()` preserving file permissions, leading UTF-8 BOM, and CRLF line endings.
+  - Supports `--rule SV001|SV005|SV006` filtering; never auto-edits shell commands, secrets, or prompt prose (`SV002`/`SV003`/`SV004`).
+- **Terminal showcase artwork (`assets/demo.svg`)** embedded in `README.md`.
+
+### Fixed
+- **UTF-8 BOM frontmatter parsing**: `_split_frontmatter` now recognizes leading UTF-8 BOM (`\ufeff`) before `---` instead of falsely reporting `SV005`.
+
 ## [0.2.0] - 2026-12-06
 
 ### Fixed
