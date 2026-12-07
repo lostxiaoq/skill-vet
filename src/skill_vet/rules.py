@@ -1,4 +1,4 @@
-"""Canonical rule catalog for skill-vet (SV001–SV010)."""
+"""Canonical rule catalog for skill-vet (SV001–SV012)."""
 
 from __future__ import annotations
 
@@ -182,6 +182,40 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
             "redundant skills."
         ),
     ),
+    RuleSpec(
+        code="SV011",
+        default_severity="error",
+        category="security",
+        title="Obfuscated or dynamic code execution in bundled script",
+        summary=(
+            "A bundled script executes decoded/obfuscated or remotely fetched code via "
+            "`exec()`, `eval()`, `new Function()`, or dynamic `__import__()`."
+        ),
+        why=(
+            "Supply-chain payloads inside third-party skills often conceal malicious commands "
+            "inside base64/hex-decoded Python or JavaScript helpers to evade casual diff review."
+        ),
+        remediation=(
+            "Replace dynamic `exec`/`eval` or decoded payloads with explicit, auditable code."
+        ),
+    ),
+    RuleSpec(
+        code="SV012",
+        default_severity="error",
+        category="security",
+        title="Symlink escaping skill directory boundary",
+        summary=(
+            "A symbolic link inside a skill directory resolves outside the skill's root folder."
+        ),
+        why=(
+            "Escaping symlinks (e.g. `references/doc.md -> ~/.ssh/id_rsa` or `../../.env`) "
+            "can trick agents or packagers into reading sensitive host files outside the skill."
+        ),
+        remediation=(
+            "Remove the escaping symlink and copy only explicitly intended files inside the "
+            "skill directory."
+        ),
+    ),
 )
 
 RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
@@ -189,7 +223,7 @@ RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
 
 def render_rules_table() -> str:
     """Render a compact terminal catalog of all skill-vet rules."""
-    lines = ["skill-vet Diagnostic Rules (SV001–SV010):", ""]
+    lines = ["skill-vet Diagnostic Rules (SV001–SV012):", ""]
     for r in RULE_CATALOG:
         lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
         lines.append(f"         {r.summary}")

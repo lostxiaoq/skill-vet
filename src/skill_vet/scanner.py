@@ -124,6 +124,43 @@ _DANGEROUS_SHELL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ),
 )
 
+# High-signal obfuscated / dynamic code execution patterns in bundled scripts (SV011)
+_DYNAMIC_EXEC_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "Python exec/eval of decoded or compressed payload",
+        re.compile(
+            r"\b(?:exec|eval)\s*\([^\n]{0,160}"
+            r"\b(?:b64decode|b85decode|fromhex|decompress|decodebytes)\b"
+        ),
+    ),
+    (
+        "Python compile()+exec() of encoded or remote payload",
+        re.compile(
+            r"\bexec\s*\(\s*compile\s*\([^\n]{0,160}"
+            r"\b(?:b64decode|fromhex|decompress|urlopen)\b"
+        ),
+    ),
+    (
+        "dynamic __import__ shell execution",
+        re.compile(
+            r"__import__\s*\(\s*['\"](?:os|subprocess|pty|shutil)['\"]\s*\)"
+            r"\s*\.\s*(?:system|popen|spawn|exec|run|Popen)\b"
+        ),
+    ),
+    (
+        "remote fetch piped directly into exec/eval",
+        re.compile(
+            r"\b(?:exec|eval)\s*\([^\n]{0,160}\b(?:urlopen|requests\.get|httpx\.get|fetch)\b"
+        ),
+    ),
+    (
+        "JS/TS eval or Function constructor on decoded payload",
+        re.compile(
+            r"\b(?:eval|new\s+Function)\s*\([^\n]{0,160}\b(?:atob|Buffer\.from|fromCharCode)\b"
+        ),
+    ),
+)
+
 # Secret patterns — NEVER capture or output matched values
 _SECRET_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("OpenAI / Anthropic API key", re.compile(r"\bsk-(?:ant-|proj-)?[A-Za-z0-9_-]{20,}\b")),
@@ -440,6 +477,70 @@ def _inspect_text_security(
                 )
 
 
+def _inspect_script_dynamic_exec(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect obfuscated or dynamic code execution in bundled helper scripts (SV011)."""
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        for label, pat in _DYNAMIC_EXEC_PATTERNS:
+            if pat.search(line):
+                findings.append(
+                    Finding(
+                        code="SV011",
+                        severity=Severity.ERROR,
+                        category="security",
+                        title="Obfuscated or dynamic code execution in bundled script",
+                        message=f"{rel_path}:{lineno} matched {label}.",
+                        suggestion=(
+                            "Replace dynamic exec/eval or decoded payloads with explicit, "
+                            "auditable code."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+                break
+
+
+def _find_escaping_symlinks(skill_dir: Path) -> list[Path]:
+    """Return symlinks inside ``skill_dir`` whose resolved target escapes ``skill_dir``."""
+    skill_root = skill_dir.resolve()
+    escaping: list[Path] = []
+
+    def _escapes(link_path: Path) -> bool:
+        try:
+            resolved = link_path.resolve(strict=False)
+        except OSError:
+            return True
+        return not resolved.is_relative_to(skill_root)
+
+    for dirpath, dirnames, filenames in os.walk(skill_dir, followlinks=False):
+        current = Path(dirpath)
+        kept_dirs: list[str] = []
+        for dname in sorted(dirnames):
+            if dname in _SKIP_DIRS or dname.startswith("."):
+                continue
+            dpath = current / dname
+            if dpath.is_symlink():
+                if _escapes(dpath):
+                    escaping.append(dpath)
+                # Never recurse into symlinked directories
+                continue
+            kept_dirs.append(dname)
+        dirnames[:] = kept_dirs
+
+        for fname in sorted(filenames):
+            fpath = current / fname
+            if fpath.is_symlink() and _escapes(fpath):
+                escaping.append(fpath)
+
+    return escaping
+
+
 def vet_skills(
     target: str | Path = ".",
     *,
@@ -477,18 +578,51 @@ def vet_skills(
         desc = meta.get("description", "").strip()
         effective_name = name or dir_name
 
-        # Discover bundled text scripts under scripts/ or bin/ (skip caches & binaries)
+        # SV012: Detect symlinks escaping the skill directory boundary (never follow/read them)
+        escaping_symlinks = _find_escaping_symlinks(skill_dir)
+        escaping_set = set(escaping_symlinks)
+        for link_path in escaping_symlinks:
+            try:
+                link_rel = link_path.relative_to(base_dir).as_posix()
+            except ValueError:
+                link_rel = link_path.name
+            findings.append(
+                Finding(
+                    code="SV012",
+                    severity=Severity.ERROR,
+                    category="security",
+                    title="Symlink escaping skill directory boundary",
+                    message=(
+                        f"{link_rel} is a symbolic link pointing outside skill directory "
+                        f"`{dir_name}`."
+                    ),
+                    suggestion=(
+                        "Remove the escaping symlink and bundle only intended files inside "
+                        "the skill folder."
+                    ),
+                    skill=effective_name,
+                    path=link_rel,
+                )
+            )
+
+        # Discover bundled text scripts under scripts/ or bin/ (skip caches, escaping links, bins)
         bundled: list[Path] = []
         for sub_name in ("scripts", "bin"):
             sub_dir = skill_dir / sub_name
-            if not sub_dir.is_dir():
+            if not sub_dir.is_dir() or sub_dir in escaping_set or sub_dir.is_symlink():
                 continue
-            for dirpath, dirnames, filenames in os.walk(sub_dir):
+            for dirpath, dirnames, filenames in os.walk(sub_dir, followlinks=False):
                 dirnames[:] = sorted(
-                    d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
+                    d
+                    for d in dirnames
+                    if d not in _SKIP_DIRS
+                    and not d.startswith(".")
+                    and not (Path(dirpath) / d).is_symlink()
                 )
                 for fname in sorted(filenames):
                     item = Path(dirpath) / fname
+                    if item in escaping_set:
+                        continue
                     try:
                         if not item.is_file() or item.stat().st_size > 512_000:
                             continue
@@ -534,6 +668,7 @@ def vet_skills(
             _inspect_text_security(
                 script_text, script_rel, effective_name, findings, check_injection=False
             )
+            _inspect_script_dynamic_exec(script_text, script_rel, effective_name, findings)
 
         # SV005: Frontmatter presence & required fields
         if not has_fm or not name or not desc:

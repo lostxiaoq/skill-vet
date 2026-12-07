@@ -2,6 +2,13 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [0.5.0] - 2026-12-07
+
+### Added
+- **Obfuscated & Dynamic Script Execution Audit (`SV011`, ERROR)**: Scans bundled scripts under `scripts/` and `bin/` for Python `exec`/`eval` on decoded/compressed/remote payloads (`b64decode`, `fromhex`, `decompress`, `urlopen`), dynamic `__import__('os'|'subprocess').system/run`, and JS/TS `eval`/`new Function` on `atob`/`Buffer.from`/`fromCharCode` payloads (without false-positiving on plain documentation or legitimate data decoding).
+- **Symlink Sandbox Escape Audit (`SV012`, ERROR)**: Walks each skill directory with `followlinks=False` and flags any symbolic link resolving outside the skill's root boundary (while allowing internal relative symlinks and never reading escaped host targets).
+- **Zero-Warning Agent Skill Scaffolder (`skill-vet new <name>`)**: Generates a portable, spec-compliant `<dir>/<name>/SKILL.md` (and optional executable `scripts/run.py` with `--with-script`) guaranteed to pass `skill-vet check --fail-on-warning` with 0 errors and 0 warnings; refuses overwrite without `--force`.
+
 ## [0.4.0] - 2026-12-07
 
 ### Added

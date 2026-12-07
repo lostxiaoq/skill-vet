@@ -8,7 +8,7 @@
 
 ![skill-vet demo](assets/demo.svg)
 
-`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`).
+`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`, `SV012`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`).
 
 ## Why?
 
@@ -23,6 +23,9 @@ Installing a third-party `SKILL.md` gives an external Markdown file direct influ
 ## Quick Start
 
 ```bash
+# Scaffold a new spec-compliant, zero-warning Agent Skill (with optional helper script)
+skill-vet new release-auditor --dir ./skills --with-script
+
 # Audit a skills directory or a single SKILL.md
 skill-vet check ~/.claude/skills
 skill-vet check ./skills/my-skill
@@ -57,7 +60,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v0.4.0
+- uses: lostxiaoq/skill-vet@v0.5.0
   with:
     path: .
     fail-on-warning: "false"
@@ -68,12 +71,12 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v0.4.0
+    rev: v0.5.0
     hooks:
       - id: skill-vet
 ```
 
-## Diagnostic Rules (`SV001`–`SV010`)
+## Diagnostic Rules (`SV001`–`SV012`)
 
 | Code | Severity | Category | Auto-Fix | What it catches |
 |---|---|---|---|---|
@@ -87,6 +90,8 @@ repos:
 | `SV008` | Error | Spec | Manual | Broken relative Markdown link to a missing local file or script |
 | `SV009` | Warning | Ergonomics | Manual | Oversized `SKILL.md` body (> 500 lines or > 4,000 est. tokens) |
 | `SV010` | Warning | Ergonomics | Manual | Two skills with overlapping trigger descriptions (≥ 70% token overlap) |
+| `SV011` | Error | Security | Manual | Obfuscated/dynamic `exec`/`eval`/`new Function`/`__import__` execution in bundled scripts |
+| `SV012` | Error | Security | Manual | Symbolic link inside a skill directory resolving outside the skill's root folder |
 
 ## Companion Tools
 

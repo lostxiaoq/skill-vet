@@ -35,6 +35,7 @@ from skill_vet.render import (
     render_terminal,
 )
 from skill_vet.rules import render_rule_detail, render_rules_table
+from skill_vet.scaffold import scaffold_skill
 from skill_vet.scanner import vet_skills
 
 _CI_SNIPPET = f"""name: Agent Skills Security & Quality Check
@@ -213,7 +214,36 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional file path to write the verification report.",
     )
 
-    exp_p = sub.add_parser("explain", help="List all rules (SV001–SV010) or explain one code.")
+    new_p = sub.add_parser(
+        "new",
+        help="Scaffold a spec-compliant, zero-warning Agent Skill directory.",
+    )
+    new_p.add_argument(
+        "name",
+        help="Portable skill name (lowercase letters, digits, hyphens, underscores).",
+    )
+    new_p.add_argument(
+        "--dir",
+        default=".",
+        help="Parent directory where <name>/ will be created (default: current dir).",
+    )
+    new_p.add_argument(
+        "--description",
+        default=None,
+        help="Optional frontmatter trigger description (>= 25 chars).",
+    )
+    new_p.add_argument(
+        "--with-script",
+        action="store_true",
+        help="Also generate a bundled executable scripts/run.py helper and link it in SKILL.md.",
+    )
+    new_p.add_argument(
+        "--force",
+        action="store_true",
+        help="Overwrite an existing SKILL.md in the target skill directory.",
+    )
+
+    exp_p = sub.add_parser("explain", help="List all rules (SV001–SV012) or explain one code.")
     exp_p.add_argument("code", nargs="?", default=None, help="Rule code (e.g. SV001).")
 
     sub.add_parser("init-ci", help="Print a ready-to-use GitHub Actions workflow snippet.")
@@ -228,6 +258,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         "fix",
         "lock",
         "verify",
+        "new",
         "badge",
         "explain",
         "init-ci",
@@ -242,6 +273,23 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "init-ci":
         sys.stdout.write(_CI_SNIPPET)
+        return 0
+
+    if args.command == "new":
+        try:
+            res = scaffold_skill(
+                args.name,
+                args.dir,
+                description=args.description,
+                with_script=args.with_script,
+                force=args.force,
+            )
+        except (ValueError, FileExistsError) as exc:
+            sys.stderr.write(f"Error: {exc}\n")
+            return 1
+        sys.stdout.write(f"Created skill `{res.skill_name}` in {res.skill_dir}:\n")
+        for created_file in res.created_files:
+            sys.stdout.write(f"  - {created_file}\n")
         return 0
 
     if args.command == "explain":

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.4.0"
+__version__ = "0.5.0"
 
 from skill_vet.badge import render_badge_json, render_badge_svg
 from skill_vet.config import ProjectConfig, load_project_config
@@ -49,6 +49,7 @@ from skill_vet.rules import (
     render_rule_detail,
     render_rules_table,
 )
+from skill_vet.scaffold import ScaffoldResult, scaffold_skill
 from skill_vet.scanner import estimate_tokens, vet_skills
 
 __all__ = [
@@ -64,6 +65,7 @@ __all__ = [
     "RULE_CATALOG",
     "RULES_BY_CODE",
     "RuleSpec",
+    "ScaffoldResult",
     "Severity",
     "SkillDoc",
     "SkillLockEntry",
@@ -93,6 +95,7 @@ __all__ = [
     "render_verify_json",
     "render_verify_markdown",
     "render_verify_terminal",
+    "scaffold_skill",
     "strip_hidden_unicode",
     "verify_skills_lock",
     "vet_skills",
