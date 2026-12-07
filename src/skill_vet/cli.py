@@ -28,6 +28,7 @@ from skill_vet.lockfile import (
     render_lockfile_json,
     render_verify_json,
     render_verify_markdown,
+    render_verify_sarif,
     render_verify_terminal,
     verify_skills_lock,
     write_lockfile,
@@ -209,7 +210,7 @@ def _build_parser() -> argparse.ArgumentParser:
     )
     verify_p.add_argument(
         "--format",
-        choices=("terminal", "json", "markdown"),
+        choices=("terminal", "json", "markdown", "sarif"),
         default="terminal",
         help="Output format (default: terminal).",
     )
@@ -268,9 +269,19 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Optional file path to write the rendered diff.",
     )
     diff_p.add_argument(
+        "--max-token-delta",
+        type=int,
+        default=None,
+        metavar="TOKENS",
+        help="Maximum allowed startup frontmatter token increase before flagging a regression.",
+    )
+    diff_p.add_argument(
         "--fail-on-regression",
         action="store_true",
-        help="Exit 1 if any new ERROR or security finding was introduced.",
+        help=(
+            "Exit 1 if any new ERROR/security finding is introduced or --max-token-delta "
+            "is exceeded."
+        ),
     )
 
     init_p = sub.add_parser(
@@ -294,7 +305,7 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Overwrite an existing .skill-vet.toml file.",
     )
 
-    exp_p = sub.add_parser("explain", help="List all rules (SV001–SV012) or explain one code.")
+    exp_p = sub.add_parser("explain", help="List all rules (SV001–SV014) or explain one code.")
     exp_p.add_argument("code", nargs="?", default=None, help="Rule code (e.g. SV001).")
 
     sub.add_parser("init-ci", help="Print a ready-to-use GitHub Actions workflow snippet.")
@@ -330,7 +341,9 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     if args.command == "diff":
         try:
-            dreport = diff_skill_report_files(args.before, args.after)
+            dreport = diff_skill_report_files(
+                args.before, args.after, max_token_delta=args.max_token_delta
+            )
         except ValueError as exc:
             sys.stderr.write(f"Error: {exc}\n")
             return 2
@@ -434,6 +447,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             rendered = render_verify_json(vreport)
         elif args.format == "markdown":
             rendered = render_verify_markdown(vreport)
+        elif args.format == "sarif":
+            rendered = render_verify_sarif(vreport, version=__version__)
         else:
             rendered = render_verify_terminal(vreport)
         if args.output:

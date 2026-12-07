@@ -51,10 +51,18 @@ class SkillDiffReport:
     removed_skills: tuple[str, ...]
     new_findings: tuple[FindingSummary, ...]
     resolved_findings: tuple[FindingSummary, ...]
+    max_token_delta: int | None = None
 
     @property
     def frontmatter_token_delta(self) -> int:
         return self.after_frontmatter_tokens - self.before_frontmatter_tokens
+
+    @property
+    def token_delta_exceeded(self) -> bool:
+        return (
+            self.max_token_delta is not None
+            and self.frontmatter_token_delta > self.max_token_delta
+        )
 
     @property
     def score_delta(self) -> int:
@@ -62,8 +70,8 @@ class SkillDiffReport:
 
     @property
     def has_regressions(self) -> bool:
-        """True if any new ERROR or new security finding was introduced."""
-        return any(
+        """True if any new ERROR, security finding, or token-growth ceiling was breached."""
+        return self.token_delta_exceeded or any(
             f.severity == "error" or f.category == "security" for f in self.new_findings
         )
 
@@ -72,6 +80,8 @@ class SkillDiffReport:
             "before_source": self.before_source,
             "after_source": self.after_source,
             "has_regressions": self.has_regressions,
+            "token_delta_exceeded": self.token_delta_exceeded,
+            "max_token_delta": self.max_token_delta,
             "summary": {
                 "before_skill_count": self.before_skill_count,
                 "after_skill_count": self.after_skill_count,
@@ -131,6 +141,7 @@ def diff_skill_reports(
     *,
     before_source: str = "before.json",
     after_source: str = "after.json",
+    max_token_delta: int | None = None,
 ) -> SkillDiffReport:
     """Compare two `VetReport.to_dict()` payloads and identify regressions & fixes."""
     b_summary = before.get("summary") if isinstance(before.get("summary"), dict) else {}
@@ -180,16 +191,23 @@ def diff_skill_reports(
         removed_skills=tuple(sorted(b_skills - a_skills)),
         new_findings=new_findings,
         resolved_findings=resolved_findings,
+        max_token_delta=max_token_delta,
     )
 
 
-def diff_skill_report_files(before_path: str | Path, after_path: str | Path) -> SkillDiffReport:
+def diff_skill_report_files(
+    before_path: str | Path,
+    after_path: str | Path,
+    *,
+    max_token_delta: int | None = None,
+) -> SkillDiffReport:
     """Load two JSON report files produced by `skill-vet check --format json` and diff them."""
     return diff_skill_reports(
         _load_snapshot(before_path),
         _load_snapshot(after_path),
         before_source=str(before_path),
         after_source=str(after_path),
+        max_token_delta=max_token_delta,
     )
 
 
@@ -222,6 +240,11 @@ def render_diff_terminal(report: SkillDiffReport) -> str:
         lines.append(f"Added skills:   {', '.join(report.added_skills)}")
     if report.removed_skills:
         lines.append(f"Removed skills: {', '.join(report.removed_skills)}")
+    if report.token_delta_exceeded and report.max_token_delta is not None:
+        lines.append(
+            f"Token growth gate exceeded: {_fmt_delta(report.frontmatter_token_delta)} tok > "
+            f"+{report.max_token_delta:,} allowed."
+        )
     lines.append("")
 
     if not report.new_findings and not report.resolved_findings:
@@ -260,6 +283,17 @@ def render_diff_markdown(report: SkillDiffReport) -> str:
         ),
         "",
     ]
+    if report.token_delta_exceeded and report.max_token_delta is not None:
+        lines.extend(
+            [
+                (
+                    f"> **Token Growth Gate Failed**: Frontmatter tokens grew by "
+                    f"{_fmt_delta(report.frontmatter_token_delta)} "
+                    f"(limit: +{report.max_token_delta:,})."
+                ),
+                "",
+            ]
+        )
     if report.new_findings:
         lines.append(f"### New Findings ({len(report.new_findings)})")
         for f in report.new_findings:

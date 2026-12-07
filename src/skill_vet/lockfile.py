@@ -388,3 +388,61 @@ def render_verify_markdown(report: VerifyReport) -> str:
     for d in report.drifts:
         lines.append(f"| `{d.kind.upper()}` | `{d.skill}` | `{d.path}` | {d.detail} |")
     return "\n".join(lines)
+
+
+def render_verify_sarif(report: VerifyReport, version: str = "1.2.0") -> str:
+    """Serialize ``VerifyReport`` supply-chain drifts as SARIF 2.1.0 for Code Scanning."""
+    results: list[dict[str, object]] = []
+    for d in report.drifts:
+        results.append(
+            {
+                "ruleId": "SVLOCK",
+                "level": "error",
+                "message": {
+                    "text": (
+                        f"Skill `{d.skill}` ({d.kind}): {d.detail} "
+                        "Review the diff carefully or re-run `skill-vet lock` if trusted."
+                    )
+                },
+                "locations": [{"physicalLocation": {"artifactLocation": {"uri": d.path}}}],
+            }
+        )
+    rules: list[dict[str, object]] = (
+        [
+            {
+                "id": "SVLOCK",
+                "name": "SVLOCK",
+                "shortDescription": {"text": "Agent Skill SHA-256 lockfile drift"},
+                "help": {
+                    "text": (
+                        "An installed SKILL.md or bundled script drifted from its pinned "
+                        "SHA-256 digest in skills.lock.json."
+                    )
+                },
+                "defaultConfiguration": {"level": "error"},
+            }
+        ]
+        if results
+        else []
+    )
+    payload = {
+        "$schema": (
+            "https://raw.githubusercontent.com/oasis-tcs/sarif-spec/main/sarif-2.1/schema/"
+            "sarif-schema-2.1.0.json"
+        ),
+        "version": "2.1.0",
+        "runs": [
+            {
+                "tool": {
+                    "driver": {
+                        "name": "skill-vet (lock)",
+                        "version": version,
+                        "informationUri": "https://github.com/lostxiaoq/skill-vet",
+                        "rules": rules,
+                    }
+                },
+                "results": results,
+            }
+        ],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)

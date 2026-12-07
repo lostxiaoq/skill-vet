@@ -764,6 +764,106 @@ def test_sv014_audits_broad_allowed_tools_and_accepts_scoped_grants(
     assert "allowed-tools" in capsys.readouterr().out
 
 
+def test_diff_max_token_delta_and_verify_sarif_export(tmp_path: Path, capsys) -> None:
+    skills_dir = tmp_path / "skills"
+    s1 = skills_dir / "code-review"
+    s1.mkdir(parents=True)
+    (s1 / "SKILL.md").write_text(
+        "---\n"
+        "name: code-review\n"
+        "description: Review pull requests for correctness and tests.\n"
+        "---\n\n# Code Review\n",
+        encoding="utf-8",
+    )
+
+    before_json = tmp_path / "before.json"
+    after_json = tmp_path / "after.json"
+    assert main(["check", str(skills_dir), "--format", "json", "--output", str(before_json)]) == 0
+    capsys.readouterr()
+
+    # Lock clean baseline, then add a clean second skill that grows frontmatter tokens
+    assert main(["lock", str(skills_dir)]) == 0
+    capsys.readouterr()
+
+    s2 = skills_dir / "perf-audit"
+    s2.mkdir()
+    (s2 / "SKILL.md").write_text(
+        "---\n"
+        "name: perf-audit\n"
+        "description: Profile hot code paths, measure database latency, and report regressions.\n"
+        "---\n\n# Perf Audit\n",
+        encoding="utf-8",
+    )
+    assert main(["check", str(skills_dir), "--format", "json", "--output", str(after_json)]) == 0
+    capsys.readouterr()
+
+    # diff --max-token-delta 5 --fail-on-regression fails even with 0 new security findings
+    md_out = tmp_path / "diff.md"
+    rc = main(
+        [
+            "diff",
+            str(before_json),
+            str(after_json),
+            "--format",
+            "markdown",
+            "--max-token-delta",
+            "5",
+            "--fail-on-regression",
+            "--output",
+            str(md_out),
+        ]
+    )
+    assert rc == 1
+    md_text = md_out.read_text(encoding="utf-8")
+    assert "❌ REGRESSION" in md_text and "Token Growth Gate Failed" in md_text
+
+    # Passing generous ceiling passes --fail-on-regression
+    assert (
+        main(
+            [
+                "diff",
+                str(before_json),
+                str(after_json),
+                "--format",
+                "json",
+                "--max-token-delta",
+                "200",
+                "--fail-on-regression",
+            ]
+        )
+        == 0
+    )
+    djson = json.loads(capsys.readouterr().out)
+    assert djson["has_regressions"] is False
+    assert djson["token_delta_exceeded"] is False
+
+    # verify --format sarif writes standard SARIF 2.1.0 with SVLOCK finding for added skill
+    sarif_out = tmp_path / "lock.sarif"
+    assert (
+        main(
+            [
+                "verify",
+                str(skills_dir),
+                "--format",
+                "sarif",
+                "--output",
+                str(sarif_out),
+            ]
+        )
+        == 1
+    )
+    sarif = json.loads(sarif_out.read_text(encoding="utf-8"))
+    assert sarif["version"] == "2.1.0"
+    run = sarif["runs"][0]
+    assert run["tool"]["driver"]["name"] == "skill-vet (lock)"
+    assert run["results"][0]["ruleId"] == "SVLOCK"
+    assert (
+        run["results"][0]["locations"][0]["physicalLocation"]["artifactLocation"]["uri"]
+        == "perf-audit/SKILL.md"
+    )
+
+
+
 
 
 

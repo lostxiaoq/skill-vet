@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.1.0"
+__version__ = "1.2.0"
 
 from skill_vet.badge import render_badge_json, render_badge_svg
 from skill_vet.config import ProjectConfig, load_project_config
@@ -39,6 +39,7 @@ from skill_vet.lockfile import (
     render_lockfile_json,
     render_verify_json,
     render_verify_markdown,
+    render_verify_sarif,
     render_verify_terminal,
     verify_skills_lock,
     write_lockfile,
@@ -110,6 +111,7 @@ __all__ = [
     "render_terminal",
     "render_verify_json",
     "render_verify_markdown",
+    "render_verify_sarif",
     "render_verify_terminal",
     "scaffold_skill",
     "strip_hidden_unicode",

@@ -8,7 +8,7 @@
 
 ![skill-vet demo](assets/demo.svg)
 
-`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.1.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV014`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles (`lock`/`verify`), PR regression diffs (`diff`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
+`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.2.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV014`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles with SARIF 2.1.0 (`lock`/`verify`), PR regression & token-growth diffs (`diff --max-token-delta`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
 
 ## Why?
 
@@ -32,7 +32,7 @@ skill-vet check ./skills/my-skill
 
 # Pin audited skills with a SHA-256 supply-chain integrity lockfile and verify in CI
 skill-vet lock ./skills
-skill-vet verify ./skills --format markdown
+skill-vet verify ./skills --format sarif --output skill-lock.sarif
 
 # Safely preview or apply deterministic auto-fixes (SV001 hidden Unicode, SV005 frontmatter, SV006 name)
 skill-vet fix ./skills --diff          # dry-run preview (default, never touches disk)
@@ -53,7 +53,7 @@ skill-vet explain
 skill-vet explain SV001
 
 # Compare two JSON reports in CI to catch newly introduced security regressions & token deltas
-skill-vet diff main-report.json pr-report.json --format markdown --fail-on-regression
+skill-vet diff main-report.json pr-report.json --format markdown --max-token-delta 100 --fail-on-regression
 
 # Generate a calibrated .skill-vet.toml config for your repository
 skill-vet init . --fail-on-warning
@@ -66,7 +66,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v1.1.0
+- uses: lostxiaoq/skill-vet@v1.2.0
   with:
     path: .
     fail-on-warning: "false"
@@ -77,7 +77,7 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v1.1.0
+    rev: v1.2.0
     hooks:
       - id: skill-vet
 ```
@@ -103,9 +103,9 @@ repos:
 
 ## Companion Tools
 
-- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.1.0`) — Zero-dependency Python startup context-budget & settings-hook security auditor across `CLAUDE.md`, `AGENTS.md`, Cursor rules, Skills, and MCP configs (`CD001`–`CD015`).
-- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.1.0`) — Zero-dependency TypeScript linter, multi-server config auditor (`audit`), & cycle-safe `$ref` auto-fixer (`go vet` for MCP servers) across Claude, OpenAI, and Gemini (`MV001`–`MV018`, `MC001`–`MC005`).
-- **[`agent-vet-action`](https://github.com/lostxiaoq/agent-vet-action)** (`@v1`) — One-step composite GitHub Action running `context-doctor`, `mcp-vet`, and `skill-vet` with unified SARIF 2.1.0 output.
+- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.2.0`) — Zero-dependency Python startup context-budget, PR diff regression gate & settings-hook security auditor (`CD001`–`CD015`).
+- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.2.0`) — Zero-dependency TypeScript linter, multi-server & Docker config auditor (`audit --format sarif`), & cycle-safe `$ref` auto-fixer (`MV001`–`MV018`, `MC001`–`MC005`).
+- **[`agent-vet-action`](https://github.com/lostxiaoq/agent-vet-action)** (`v1.2.0` / `@v1`) — One-step composite GitHub Action running `context-doctor`, `mcp-vet`, and `skill-vet` + SHA-256 lockfile gate with unified SARIF 2.1.0 output.
 
 ## License
 
