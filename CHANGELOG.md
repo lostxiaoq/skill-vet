@@ -2,6 +2,15 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [1.0.0] - 2026-12-07
+
+### Added
+- **PR Snapshot Diff & Security Regression Gate (`skill-vet diff <before.json> <after.json>`)**: Compares two `skill-vet check --format json` snapshots to track added/removed skills, startup frontmatter token deltas, newly introduced findings vs. resolved findings, and health score shifts (terminal, JSON, and GitHub PR Markdown renderers + `--fail-on-regression` CI exit gate).
+- **Calibrated Project Config Generator (`skill-vet init`)**: Measures existing skills and writes a ready-to-commit `.skill-vet.toml` (`max_description_tokens`, `max_body_lines`, `fail_on_warning`); refuses overwrite without `--force`.
+
+### Changed
+- Graduated `skill-vet` to **`1.0.0`** (`Development Status :: 5 - Production/Stable`) completing the zero-dependency AI Agent DevTools `v1.0.0` trilogy alongside `context-doctor` and `mcp-vet`.
+
 ## [0.5.0] - 2026-12-07
 
 ### Added

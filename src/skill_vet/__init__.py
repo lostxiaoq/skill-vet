@@ -2,10 +2,19 @@
 
 from __future__ import annotations
 
-__version__ = "0.5.0"
+__version__ = "1.0.0"
 
 from skill_vet.badge import render_badge_json, render_badge_svg
 from skill_vet.config import ProjectConfig, load_project_config
+from skill_vet.diff import (
+    FindingSummary,
+    SkillDiffReport,
+    diff_skill_report_files,
+    diff_skill_reports,
+    render_diff_json,
+    render_diff_markdown,
+    render_diff_terminal,
+)
 from skill_vet.fixer import (
     AUTO_FIXABLE_RULES,
     FileFix,
@@ -58,6 +67,7 @@ __all__ = [
     "DriftItem",
     "FileFix",
     "Finding",
+    "FindingSummary",
     "FixAction",
     "FixReport",
     "LOCKFILE_SCHEMA_VERSION",
@@ -67,6 +77,7 @@ __all__ = [
     "RuleSpec",
     "ScaffoldResult",
     "Severity",
+    "SkillDiffReport",
     "SkillDoc",
     "SkillLockEntry",
     "SkillLockfile",
@@ -74,6 +85,8 @@ __all__ = [
     "VetReport",
     "__version__",
     "build_skills_lock",
+    "diff_skill_report_files",
+    "diff_skill_reports",
     "estimate_tokens",
     "fix_skill_markdown",
     "fix_skills",
@@ -82,6 +95,9 @@ __all__ = [
     "normalize_skill_name",
     "render_badge_json",
     "render_badge_svg",
+    "render_diff_json",
+    "render_diff_markdown",
+    "render_diff_terminal",
     "render_fix_json",
     "render_fix_terminal",
     "render_html",

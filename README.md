@@ -8,7 +8,7 @@
 
 ![skill-vet demo](assets/demo.svg)
 
-`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`, `SV012`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`).
+`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.0.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`, `SV012`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles (`lock`/`verify`), PR regression diffs (`diff`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
 
 ## Why?
 
@@ -52,6 +52,12 @@ skill-vet badge ./skills --format svg --output skill-badge.svg
 skill-vet explain
 skill-vet explain SV001
 
+# Compare two JSON reports in CI to catch newly introduced security regressions & token deltas
+skill-vet diff main-report.json pr-report.json --format markdown --fail-on-regression
+
+# Generate a calibrated .skill-vet.toml config for your repository
+skill-vet init . --fail-on-warning
+
 # Print a ready-to-use GitHub Actions workflow
 skill-vet init-ci
 ```
@@ -60,7 +66,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v0.5.0
+- uses: lostxiaoq/skill-vet@v1.0.0
   with:
     path: .
     fail-on-warning: "false"
@@ -71,7 +77,7 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v0.5.0
+    rev: v1.0.0
     hooks:
       - id: skill-vet
 ```
@@ -95,8 +101,8 @@ repos:
 
 ## Companion Tools
 
-- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** — Zero-dependency startup context-budget auditor across `CLAUDE.md`, `AGENTS.md`, Cursor rules, Skills, and MCP configs.
-- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** — Zero-dependency TypeScript linter & auto-fixer (`go vet` for MCP servers) across Claude, OpenAI, and Gemini.
+- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.0.0`) — Zero-dependency Python startup context-budget auditor across `CLAUDE.md`, `AGENTS.md`, Cursor rules, Skills, and MCP configs (`CD001`–`CD013`).
+- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.0.0`) — Zero-dependency TypeScript linter, multi-server config auditor (`audit`), & auto-fixer (`go vet` for MCP servers) across Claude, OpenAI, and Gemini (`MV001`–`MV018`, `MC001`–`MC005`).
 
 ## License
 
