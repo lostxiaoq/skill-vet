@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "0.3.0"
+__version__ = "0.4.0"
 
 from skill_vet.badge import render_badge_json, render_badge_svg
 from skill_vet.config import ProjectConfig, load_project_config
@@ -17,6 +17,22 @@ from skill_vet.fixer import (
     render_fix_json,
     render_fix_terminal,
     strip_hidden_unicode,
+)
+from skill_vet.lockfile import (
+    DEFAULT_LOCKFILE_NAME,
+    LOCKFILE_SCHEMA_VERSION,
+    DriftItem,
+    SkillLockEntry,
+    SkillLockfile,
+    VerifyReport,
+    build_skills_lock,
+    load_lockfile,
+    render_lockfile_json,
+    render_verify_json,
+    render_verify_markdown,
+    render_verify_terminal,
+    verify_skills_lock,
+    write_lockfile,
 )
 from skill_vet.models import Finding, Severity, SkillDoc, VetReport
 from skill_vet.render import (
@@ -37,21 +53,29 @@ from skill_vet.scanner import estimate_tokens, vet_skills
 
 __all__ = [
     "AUTO_FIXABLE_RULES",
+    "DEFAULT_LOCKFILE_NAME",
+    "DriftItem",
     "FileFix",
     "Finding",
     "FixAction",
     "FixReport",
+    "LOCKFILE_SCHEMA_VERSION",
     "ProjectConfig",
     "RULE_CATALOG",
     "RULES_BY_CODE",
     "RuleSpec",
     "Severity",
     "SkillDoc",
+    "SkillLockEntry",
+    "SkillLockfile",
+    "VerifyReport",
     "VetReport",
     "__version__",
+    "build_skills_lock",
     "estimate_tokens",
     "fix_skill_markdown",
     "fix_skills",
+    "load_lockfile",
     "load_project_config",
     "normalize_skill_name",
     "render_badge_json",
@@ -60,11 +84,17 @@ __all__ = [
     "render_fix_terminal",
     "render_html",
     "render_json",
+    "render_lockfile_json",
     "render_markdown",
     "render_rule_detail",
     "render_rules_table",
     "render_sarif",
     "render_terminal",
+    "render_verify_json",
+    "render_verify_markdown",
+    "render_verify_terminal",
     "strip_hidden_unicode",
+    "verify_skills_lock",
     "vet_skills",
+    "write_lockfile",
 ]

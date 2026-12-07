@@ -2,6 +2,13 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [0.4.0] - 2026-12-07
+
+### Added
+- **Supply-Chain Integrity Lockfile (`skill-vet lock` & `skill-vet verify`)**:
+  - Generates deterministic, git-diffable SHA-256 lockfiles (`skills.lock.json`) hashing `SKILL.md` plus every bundled file under `scripts/` and `bin/` (including binary helpers, while skipping `.git` and `__pycache__`) and an aggregate per-skill `tree_sha256`.
+  - `skill-vet verify` detects modified files/binaries, newly dropped unapproved skills or scripts, and removed locked files, exiting `0` when verified, `1` on tamper/drift, and `2` on missing/corrupt lockfiles (supports `--lock`, `--format terminal|json|markdown`, and `--output`).
+
 ## [0.3.0] - 2026-12-07
 
 ### Added

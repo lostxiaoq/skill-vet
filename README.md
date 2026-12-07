@@ -27,6 +27,10 @@ Installing a third-party `SKILL.md` gives an external Markdown file direct influ
 skill-vet check ~/.claude/skills
 skill-vet check ./skills/my-skill
 
+# Pin audited skills with a SHA-256 supply-chain integrity lockfile and verify in CI
+skill-vet lock ./skills
+skill-vet verify ./skills --format markdown
+
 # Safely preview or apply deterministic auto-fixes (SV001 hidden Unicode, SV005 frontmatter, SV006 name)
 skill-vet fix ./skills --diff          # dry-run preview (default, never touches disk)
 skill-vet fix ./skills --write         # atomic write preserving file permissions & CRLF/BOM
@@ -53,7 +57,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v0.3.0
+- uses: lostxiaoq/skill-vet@v0.4.0
   with:
     path: .
     fail-on-warning: "false"
@@ -64,7 +68,7 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v0.3.0
+    rev: v0.4.0
     hooks:
       - id: skill-vet
 ```

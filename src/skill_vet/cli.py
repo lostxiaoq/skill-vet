@@ -16,6 +16,16 @@ from skill_vet.fixer import (
     render_fix_json,
     render_fix_terminal,
 )
+from skill_vet.lockfile import (
+    DEFAULT_LOCKFILE_NAME,
+    build_skills_lock,
+    render_lockfile_json,
+    render_verify_json,
+    render_verify_markdown,
+    render_verify_terminal,
+    verify_skills_lock,
+    write_lockfile,
+)
 from skill_vet.models import Severity
 from skill_vet.render import (
     render_html,
@@ -164,6 +174,45 @@ def _build_parser() -> argparse.ArgumentParser:
         help="Limit fixes to specific auto-fixable rule(s): SV001, SV005, SV006 (repeatable).",
     )
 
+    lock_p = sub.add_parser(
+        "lock",
+        help="Generate a deterministic SHA-256 supply-chain integrity lockfile (skills.lock.json).",
+    )
+    lock_p.add_argument("path", nargs="?", default=".", help="Path to skill or skills root.")
+    lock_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help=(
+            f"Lockfile path to write atomically (default: <path>/{DEFAULT_LOCKFILE_NAME}; "
+            "pass `-` to print JSON to stdout)."
+        ),
+    )
+
+    verify_p = sub.add_parser(
+        "verify",
+        help="Verify installed skills and bundled scripts against a SHA-256 lockfile.",
+    )
+    verify_p.add_argument("path", nargs="?", default=".", help="Path to skill or skills root.")
+    verify_p.add_argument(
+        "--lock",
+        default=None,
+        metavar="FILE",
+        help=f"Lockfile path to verify against (default: <path>/{DEFAULT_LOCKFILE_NAME}).",
+    )
+    verify_p.add_argument(
+        "--format",
+        choices=("terminal", "json", "markdown"),
+        default="terminal",
+        help="Output format (default: terminal).",
+    )
+    verify_p.add_argument(
+        "--output",
+        default=None,
+        metavar="FILE",
+        help="Optional file path to write the verification report.",
+    )
+
     exp_p = sub.add_parser("explain", help="List all rules (SV001–SV010) or explain one code.")
     exp_p.add_argument("code", nargs="?", default=None, help="Rule code (e.g. SV001).")
 
@@ -174,7 +223,18 @@ def _build_parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     parser = _build_parser()
     raw = list(sys.argv[1:] if argv is None else argv)
-    top_level = ("check", "fix", "badge", "explain", "init-ci", "-h", "--help", "--version")
+    top_level = (
+        "check",
+        "fix",
+        "lock",
+        "verify",
+        "badge",
+        "explain",
+        "init-ci",
+        "-h",
+        "--help",
+        "--version",
+    )
     if not raw or raw[0] not in top_level:
         raw = ["check", *raw]
 
@@ -194,6 +254,41 @@ def main(argv: Sequence[str] | None = None) -> int:
         else:
             sys.stdout.write(render_rules_table() + "\n")
         return 0
+
+    if args.command == "lock":
+        lock = build_skills_lock(args.path)
+        if args.output == "-":
+            sys.stdout.write(render_lockfile_json(lock) + "\n")
+            return 0
+        target_root = Path(args.path).expanduser().resolve()
+        base_dir = target_root.parent if target_root.is_file() else target_root
+        dest = Path(args.output) if args.output else (base_dir / DEFAULT_LOCKFILE_NAME)
+        write_lockfile(lock, dest)
+        total_files = sum(len(s.files) for s in lock.skills)
+        sys.stdout.write(
+            f"Wrote {dest} ({len(lock.skills)} skill(s), {total_files} hashed file(s)).\n"
+        )
+        return 0
+
+    if args.command == "verify":
+        try:
+            vreport = verify_skills_lock(args.path, lock_path=args.lock)
+        except ValueError as exc:
+            sys.stderr.write(f"Error: {exc}\n")
+            return 2
+        if args.format == "json":
+            rendered = render_verify_json(vreport)
+        elif args.format == "markdown":
+            rendered = render_verify_markdown(vreport)
+        else:
+            rendered = render_verify_terminal(vreport)
+        if args.output:
+            out_path = Path(args.output)
+            out_path.parent.mkdir(parents=True, exist_ok=True)
+            out_path.write_text(rendered + "\n", encoding="utf-8")
+        else:
+            sys.stdout.write(rendered + "\n")
+        return 0 if vreport.ok else 1
 
     if args.command == "fix":
         requested_rules: set[str] | None = None
