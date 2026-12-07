@@ -8,7 +8,7 @@
 
 ![skill-vet demo](assets/demo.svg)
 
-`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.0.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`, `SV012`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles (`lock`/`verify`), PR regression diffs (`diff`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
+`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.1.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV014`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles (`lock`/`verify`), PR regression diffs (`diff`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
 
 ## Why?
 
@@ -66,7 +66,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v1.0.0
+- uses: lostxiaoq/skill-vet@v1.1.0
   with:
     path: .
     fail-on-warning: "false"
@@ -77,12 +77,12 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v1.0.0
+    rev: v1.1.0
     hooks:
       - id: skill-vet
 ```
 
-## Diagnostic Rules (`SV001`–`SV012`)
+## Diagnostic Rules (`SV001`–`SV014`)
 
 | Code | Severity | Category | Auto-Fix | What it catches |
 |---|---|---|---|---|
@@ -98,11 +98,14 @@ repos:
 | `SV010` | Warning | Ergonomics | Manual | Two skills with overlapping trigger descriptions (≥ 70% token overlap) |
 | `SV011` | Error | Security | Manual | Obfuscated/dynamic `exec`/`eval`/`new Function`/`__import__` execution in bundled scripts |
 | `SV012` | Error | Security | Manual | Symbolic link inside a skill directory resolving outside the skill's root folder |
+| `SV013` | Error | Security | Manual | Local Markdown link escaping skill directory (`../`, `~/`, or absolute host path) |
+| `SV014` | Warning | Security | Manual | Overly broad `allowed-tools` frontmatter grant (`Bash(*)`, bare `Bash`, `*`, `Write(*)`, `mcp__*`) |
 
 ## Companion Tools
 
-- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.0.0`) — Zero-dependency Python startup context-budget auditor across `CLAUDE.md`, `AGENTS.md`, Cursor rules, Skills, and MCP configs (`CD001`–`CD013`).
-- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.0.0`) — Zero-dependency TypeScript linter, multi-server config auditor (`audit`), & auto-fixer (`go vet` for MCP servers) across Claude, OpenAI, and Gemini (`MV001`–`MV018`, `MC001`–`MC005`).
+- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.1.0`) — Zero-dependency Python startup context-budget & settings-hook security auditor across `CLAUDE.md`, `AGENTS.md`, Cursor rules, Skills, and MCP configs (`CD001`–`CD015`).
+- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.1.0`) — Zero-dependency TypeScript linter, multi-server config auditor (`audit`), & cycle-safe `$ref` auto-fixer (`go vet` for MCP servers) across Claude, OpenAI, and Gemini (`MV001`–`MV018`, `MC001`–`MC005`).
+- **[`agent-vet-action`](https://github.com/lostxiaoq/agent-vet-action)** (`@v1`) — One-step composite GitHub Action running `context-doctor`, `mcp-vet`, and `skill-vet` with unified SARIF 2.1.0 output.
 
 ## License
 

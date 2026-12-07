@@ -255,7 +255,7 @@ def _split_frontmatter(text: str) -> tuple[bool, dict[str, str], str, int]:
     def _flush() -> None:
         nonlocal current_key, block_lines
         if current_key is not None:
-            meta[current_key] = " ".join(x.strip() for x in block_lines if x.strip()).strip()
+            meta[current_key] = "\n".join(x.strip() for x in block_lines if x.strip()).strip()
             current_key = None
             block_lines = []
 
@@ -268,7 +268,7 @@ def _split_frontmatter(text: str) -> tuple[bool, dict[str, str], str, int]:
         if not match:
             continue
         key, val = match.group(1), match.group(2).strip()
-        if val in ("|", ">", "|-", ">-"):
+        if val in ("|", ">", "|-", ">-", ""):
             current_key = key
             block_lines = []
         else:
@@ -277,8 +277,89 @@ def _split_frontmatter(text: str) -> tuple[bool, dict[str, str], str, int]:
             meta[key] = val
 
     _flush()
+    if "description" in meta:
+        meta["description"] = " ".join(meta["description"].split())
     body = "\n".join(lines[end_idx + 1 :])
     return True, meta, body, end_idx + 2
+
+
+def _parse_allowed_tools(raw: str) -> list[str]:
+    """Parse frontmatter `allowed-tools` from YAML list, bracketed, comma, or space forms."""
+    text = raw.strip()
+    if not text:
+        return []
+    # Multi-line YAML list (`- Read\n- Bash(*)`)
+    if "\n" in text or text.startswith("- "):
+        items: list[str] = []
+        for line in text.splitlines():
+            item = line.strip()
+            if item.startswith("- "):
+                item = item[2:].strip()
+            item = item.strip("'\"")
+            if item:
+                items.append(item)
+        return items
+
+    if text.startswith("[") and text.endswith("]"):
+        text = text[1:-1].strip()
+
+    # Split on commas or whitespace outside parentheses (so `Bash(git status:*)` stays intact)
+    tokens: list[str] = []
+    buf: list[str] = []
+    depth = 0
+    for ch in text:
+        if ch == "(":
+            depth += 1
+            buf.append(ch)
+        elif ch == ")":
+            depth = max(0, depth - 1)
+            buf.append(ch)
+        elif depth == 0 and ch in (",", " ", "\t"):
+            tok = "".join(buf).strip().strip("'\"")
+            if tok:
+                tokens.append(tok)
+            buf = []
+        else:
+            buf.append(ch)
+    tail = "".join(buf).strip().strip("'\"")
+    if tail:
+        tokens.append(tail)
+    return tokens
+
+
+_BROAD_TOOL_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("global wildcard `*`", re.compile(r"^\*$")),
+    (
+        "unrestricted shell execution",
+        re.compile(
+            r"^(?:Bash|Shell|Terminal|Computer)(?:\(\s*\*(?::\*)?\s*\))?$",
+            re.I,
+        ),
+    ),
+    (
+        "high-risk shell command prefix",
+        re.compile(r"^(?:Bash|Shell)\(\s*(?:sudo|rm|sh|bash|zsh|curl|wget)(?:[:\s].*)?\)$", re.I),
+    ),
+    (
+        "unrestricted file write/edit wildcard",
+        re.compile(r"^(?:Write|Edit|MultiEdit)\(\s*\*\s*\)$", re.I),
+    ),
+    ("wildcard MCP server/tool grant", re.compile(r"^mcp__[^()\s]*\*[^()\s]*$", re.I)),
+)
+
+
+def _find_broad_allowed_tools(meta: dict[str, str]) -> list[tuple[str, str]]:
+    """Return ``(grant, reason)`` pairs for overly broad `allowed-tools` grants (SV014)."""
+    raw = meta.get("allowed-tools") or meta.get("allowed_tools") or ""
+    if not raw.strip():
+        return []
+    flagged: list[tuple[str, str]] = []
+    for grant in _parse_allowed_tools(raw):
+        for reason, pat in _BROAD_TOOL_PATTERNS:
+            if pat.match(grant):
+                flagged.append((grant, reason))
+                break
+    return flagged
 
 
 def _find_hidden_unicode_lines(text: str) -> list[tuple[int, str]]:
@@ -776,7 +857,30 @@ def vet_skills(
                 )
             trigger_tokens.append((effective_name, rel_path, _tokenize_trigger(desc)))
 
-        # SV008: Broken relative Markdown links (outside fenced code blocks)
+        # SV014: Overly broad `allowed-tools` frontmatter grant
+        for grant, reason in _find_broad_allowed_tools(meta):
+            findings.append(
+                Finding(
+                    code="SV014",
+                    severity=Severity.WARNING,
+                    category="security",
+                    title="Overly broad `allowed-tools` frontmatter grant",
+                    message=(
+                        f"{rel_path} declares overly broad allowed-tools entry `{grant}` "
+                        f"({reason})."
+                    ),
+                    suggestion=(
+                        "Scope `allowed-tools` to least-privilege patterns such as `Read`, "
+                        "`Grep`, or `Bash(pytest:*)`."
+                    ),
+                    skill=effective_name,
+                    path=rel_path,
+                    line=2,
+                )
+            )
+
+        # SV008 & SV013: Local Markdown links (outside fenced code blocks)
+        skill_root = skill_dir.resolve()
         clean_body = _strip_fenced_code(body)
         for offset, line in enumerate(clean_body.splitlines()):
             for link_match in _MD_LINK_RE.finditer(line):
@@ -789,7 +893,33 @@ def vet_skills(
                 target_file = parsed.path
                 if not target_file:
                     continue
-                resolved_target = (skill_dir / target_file).resolve()
+                is_tilde_or_abs = target_file.startswith("~") or target_file.startswith("/")
+                resolved_target = (
+                    Path(target_file).expanduser().resolve(strict=False)
+                    if is_tilde_or_abs
+                    else (skill_dir / target_file).resolve(strict=False)
+                )
+                if is_tilde_or_abs or not resolved_target.is_relative_to(skill_root):
+                    findings.append(
+                        Finding(
+                            code="SV013",
+                            severity=Severity.ERROR,
+                            category="security",
+                            title="Markdown link escaping skill directory boundary",
+                            message=(
+                                f"{rel_path}:{body_start_line + offset} links outside skill "
+                                f"directory via `{target_file}`."
+                            ),
+                            suggestion=(
+                                "Keep all local Markdown links inside the skill folder (e.g. "
+                                "`references/` or `scripts/`)."
+                            ),
+                            skill=effective_name,
+                            path=rel_path,
+                            line=body_start_line + offset,
+                        )
+                    )
+                    continue
                 if not resolved_target.exists():
                     findings.append(
                         Finding(

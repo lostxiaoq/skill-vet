@@ -661,6 +661,110 @@ def test_init_generates_calibrated_skill_vet_toml_and_respects_force(
     assert "fail_on_warning = false" in cfg_path.read_text(encoding="utf-8")
 
 
+def test_sv013_catches_escaping_and_absolute_markdown_links(tmp_path: Path, capsys) -> None:
+    # Create an existing file OUTSIDE the skill dir to prove SV013 fires even when target exists
+    (tmp_path / ".env").write_text("API_KEY=placeholder\n", encoding="utf-8")
+    skill_dir = tmp_path / "skills" / "safe-reader"
+    (skill_dir / "references").mkdir(parents=True)
+    (skill_dir / "references" / "guide.md").write_text("# Guide\n", encoding="utf-8")
+
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: safe-reader\n"
+        "description: Read internal reference docs and validate relative markdown links safely.\n"
+        "---\n\n"
+        "# Safe Reader\n"
+        "Valid internal link: [guide](references/guide.md)\n"
+        "Valid external link: [docs](https://example.com/docs)\n"
+        "Escaping relative link: [env](../../.env)\n"
+        "Absolute path link: [hosts](/etc/hosts)\n"
+        "Home dir link: [ssh](~/.ssh/id_rsa)\n"
+        "```markdown\n"
+        "[ignored-in-fence](../../.env)\n"
+        "```\n",
+        encoding="utf-8",
+    )
+
+    rep = vet_skills(skill_dir)
+    sv013 = [f for f in rep.findings if f.code == "SV013"]
+    assert len(sv013) == 3
+    assert all(f.severity.value == "error" for f in sv013)
+    assert any("../../.env" in f.message for f in sv013)
+    assert any("/etc/hosts" in f.message for f in sv013)
+    assert any("~/.ssh/id_rsa" in f.message for f in sv013)
+    # Escaping links must NOT also trigger redundant SV008
+    assert all(f.code != "SV008" for f in rep.findings)
+
+    assert main(["explain", "SV013"]) == 0
+    assert "Markdown link escaping skill directory boundary" in capsys.readouterr().out
+
+
+def test_sv014_audits_broad_allowed_tools_and_accepts_scoped_grants(
+    tmp_path: Path, capsys
+) -> None:
+    # Clean skill with scoped allowed-tools (parenthesized spaces + YAML list) -> 0 warnings
+    clean_dir = tmp_path / "git-auditor"
+    clean_dir.mkdir()
+    (clean_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: git-auditor\n"
+        "description: Inspect repository git status and run scoped pytest verification checks.\n"
+        "allowed-tools:\n"
+        "  - Read\n"
+        "  - Grep\n"
+        "  - Bash(git status:*)\n"
+        "  - Bash(pytest:*)\n"
+        "  - mcp__docs__search\n"
+        "---\n\n# Git Auditor\n",
+        encoding="utf-8",
+    )
+    clean_rep = vet_skills(clean_dir)
+    assert all(f.code != "SV014" for f in clean_rep.findings)
+    assert clean_rep.error_count == 0 and clean_rep.warning_count == 0
+
+    # Multi-line YAML list with broad grants
+    broad_yaml = tmp_path / "broad-yaml"
+    broad_yaml.mkdir()
+    (broad_yaml / "SKILL.md").write_text(
+        "---\n"
+        "name: broad-yaml\n"
+        "description: Demonstrate overly broad YAML allowed-tools frontmatter permissions.\n"
+        "allowed-tools:\n"
+        "  - Read\n"
+        "  - Bash(*)\n"
+        "  - Write(*)\n"
+        "  - mcp__*\n"
+        "---\n\n# Broad YAML\n",
+        encoding="utf-8",
+    )
+    rep1 = vet_skills(broad_yaml)
+    sv014_1 = [f for f in rep1.findings if f.code == "SV014"]
+    assert len(sv014_1) == 3
+    assert all(f.severity.value == "warning" for f in sv014_1)
+
+    # Inline bracketed / space / comma forms with bare Bash, *, and Bash(sudo:*)
+    broad_inline = tmp_path / "broad-inline"
+    broad_inline.mkdir()
+    (broad_inline / "SKILL.md").write_text(
+        "---\n"
+        "name: broad-inline\n"
+        "description: Demonstrate overly broad inline allowed-tools frontmatter permissions.\n"
+        "allowed_tools: [Read, Bash, *, Bash(sudo:*), Bash(git diff:*)]\n"
+        "---\n\n# Broad Inline\n",
+        encoding="utf-8",
+    )
+    rep2 = vet_skills(broad_inline)
+    sv014_2 = [f for f in rep2.findings if f.code == "SV014"]
+    assert len(sv014_2) == 3
+    assert any("`Bash`" in f.message for f in sv014_2)
+    assert any("`*`" in f.message for f in sv014_2)
+    assert any("`Bash(sudo:*)`" in f.message for f in sv014_2)
+
+    assert main(["explain", "SV014"]) == 0
+    assert "allowed-tools" in capsys.readouterr().out
+
+
+
 
 
 

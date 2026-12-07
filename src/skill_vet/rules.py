@@ -1,4 +1,4 @@
-"""Canonical rule catalog for skill-vet (SV001–SV012)."""
+"""Canonical rule catalog for skill-vet (SV001–SV014)."""
 
 from __future__ import annotations
 
@@ -216,6 +216,43 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
             "skill directory."
         ),
     ),
+    RuleSpec(
+        code="SV013",
+        default_severity="error",
+        category="security",
+        title="Markdown link escaping skill directory boundary",
+        summary=(
+            "SKILL.md links to a parent-traversal (`../`) or absolute local path outside the "
+            "skill's root folder."
+        ),
+        why=(
+            "Markdown references such as `../../.env`, `~/.ssh/id_rsa`, or `/etc/passwd` can "
+            "coax agents into reading sensitive host or parent-repository files outside the "
+            "skill boundary, and break portability across machines."
+        ),
+        remediation=(
+            "Keep all local Markdown references strictly inside the skill directory (for example "
+            "under `references/` or `scripts/`)."
+        ),
+    ),
+    RuleSpec(
+        code="SV014",
+        default_severity="warning",
+        category="security",
+        title="Overly broad `allowed-tools` frontmatter grant",
+        summary=(
+            "Frontmatter `allowed-tools` grants unrestricted shell, write, or wildcard tool "
+            "access (e.g. `Bash(*)`, bare `Bash`, `*`, `Write(*)`, or `mcp__*`)."
+        ),
+        why=(
+            "Unscoped tool grants inside third-party or shared skills silently pre-approve "
+            "arbitrary shell or file mutations whenever the skill activates."
+        ),
+        remediation=(
+            "Scope `allowed-tools` to least-privilege patterns such as `Read`, `Grep`, "
+            "`Bash(git status:*)`, or `Bash(pytest:*)`."
+        ),
+    ),
 )
 
 RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
@@ -223,7 +260,7 @@ RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
 
 def render_rules_table() -> str:
     """Render a compact terminal catalog of all skill-vet rules."""
-    lines = ["skill-vet Diagnostic Rules (SV001–SV012):", ""]
+    lines = ["skill-vet Diagnostic Rules (SV001–SV014):", ""]
     for r in RULE_CATALOG:
         lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
         lines.append(f"         {r.summary}")
