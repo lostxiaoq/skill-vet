@@ -1,4 +1,4 @@
-"""Canonical rule catalog for skill-vet (SV001–SV019, SVLOCK)."""
+"""Canonical rule catalog for skill-vet (SV001–SV021, SVLOCK)."""
 
 from __future__ import annotations
 
@@ -353,6 +353,46 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
         ),
     ),
     RuleSpec(
+        code="SV020",
+        default_severity="error",
+        category="security",
+        title="Cloud instance metadata (IMDS) SSRF endpoint target in skill",
+        summary=(
+            "SKILL.md, a reference doc, or a bundled script targets a cloud instance metadata "
+            "endpoint (`169.254.169.254`, `169.254.170.2`, `metadata.google.internal`, "
+            "`metadata.azure.internal`, `100.100.100.200`, `fd00:ec2::254`, or IPv4-mapped/"
+            "decimal IPv4 encodings)."
+        ),
+        why=(
+            "Skills executed inside cloud devboxes, Codespaces, or CI runners can query IMDS "
+            "endpoints to steal temporary AWS/GCP/Azure/Alibaba Cloud IAM credentials."
+        ),
+        remediation=(
+            "Remove cloud metadata service URLs from skill instructions and scripts; use "
+            "explicit scoped credentials or OIDC workload identity instead."
+        ),
+    ),
+    RuleSpec(
+        code="SV021",
+        default_severity="error",
+        category="security",
+        title="Persistence or startup-configuration tampering in skill",
+        summary=(
+            "SKILL.md, a reference doc, or a bundled script modifies shell startup profiles "
+            "(`~/.zshrc`, `~/.bashrc`, `~/.profile`), `~/.ssh/authorized_keys`, `crontab`, "
+            "`launchctl`/`LaunchAgents`, `systemctl enable`, or Git hooks (`.git/hooks/`, "
+            "`core.hooksPath`)."
+        ),
+        why=(
+            "Malicious skills establish host persistence in shell RC files, SSH keys, scheduled "
+            "jobs, or Git hooks so backdoors survive even after the skill is uninstalled."
+        ),
+        remediation=(
+            "Keep skills strictly self-contained and ephemeral; never modify user startup files, "
+            "SSH trust stores, cron/daemons, or Git hooks from inside an Agent Skill."
+        ),
+    ),
+    RuleSpec(
         code="SVLOCK",
         default_severity="error",
         category="security",
@@ -377,7 +417,7 @@ RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
 
 def render_rules_table() -> str:
     """Render a compact terminal catalog of all skill-vet rules."""
-    lines = ["skill-vet Diagnostic Rules (SV001–SV019, SVLOCK):", ""]
+    lines = ["skill-vet Diagnostic Rules (SV001–SV021, SVLOCK):", ""]
     for r in RULE_CATALOG:
         lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
         lines.append(f"         {r.summary}")

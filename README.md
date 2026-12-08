@@ -8,7 +8,7 @@
 
 ![skill-vet demo](assets/demo.svg)
 
-`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.5.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/` & `references/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV019`, `SVLOCK`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles with SARIF 2.1.0 (`lock`/`verify`), PR regression & token-growth diffs (`diff --max-token-delta`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
+`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.6.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/` & `references/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV021`, `SVLOCK`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles with SARIF 2.1.0 (`lock`/`verify`), PR regression & token-growth diffs (`diff --max-token-delta`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
 
 ## Why?
 
@@ -66,7 +66,7 @@ skill-vet init-ci
 
 ```yaml
 - uses: actions/checkout@v4
-- uses: lostxiaoq/skill-vet@v1.5.0
+- uses: lostxiaoq/skill-vet@v1.6.0
   with:
     path: .
     fail-on-warning: "false"
@@ -77,12 +77,12 @@ skill-vet init-ci
 ```yaml
 repos:
   - repo: https://github.com/lostxiaoq/skill-vet
-    rev: v1.5.0
+    rev: v1.6.0
     hooks:
       - id: skill-vet
 ```
 
-## Diagnostic Rules (`SV001`–`SV019`, `SVLOCK`)
+## Diagnostic Rules (`SV001`–`SV021`, `SVLOCK`)
 
 | Code | Severity | Category | Auto-Fix | What it catches |
 |---|---|---|---|---|
@@ -105,13 +105,15 @@ repos:
 | `SV017` | Warning | Security | Manual | Unpinned or floating (`@latest`) remote package execution (`npx`, `bunx`, `pnpx`, `uvx`, `pipx run`) in `SKILL.md`, `references/`, or `scripts/` |
 | `SV018` | Error | Security | Manual | Runtime/linker injection env vars (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONSTARTUP`, `BASH_ENV`, `NODE_OPTIONS` preload/eval) or TLS verification bypass (`curl -k`/`--insecure`, `wget --no-check-certificate`, `NODE_TLS_REJECT_UNAUTHORIZED=0`, `GIT_SSL_NO_VERIFY=true`, `verify=False`, `rejectUnauthorized: false`) |
 | `SV019` | Error | Security | Manual | External Markdown/HTML image exfiltration beacons (`$VAR`, `{{...}}`, `?token=`/`?secret=`) or unsafe executable link schemes (`javascript:`, `vbscript:`, `data:text/html`) in `SKILL.md` / `references/` |
+| `SV020` | Error | Security | Manual | Cloud instance metadata (IMDS) SSRF endpoint targets (`169.254.169.254`, `169.254.170.2`, `metadata.google.internal`, `100.100.100.200`, `fd00:ec2::254`, IPv4-mapped IPv6 & decimal IPv4 encodings) in `SKILL.md`, `references/`, or `scripts/` |
+| `SV021` | Error | Security | Manual | Host persistence tampering: modifying shell startup profiles (`~/.zshrc`, `~/.bashrc`, `~/.profile`), `~/.ssh/authorized_keys`, `crontab`, `launchctl`/`LaunchAgents`, `systemctl enable`, or Git hooks (`.git/hooks/`, `core.hooksPath`) |
 | `SVLOCK` | Error | Security | Manual | Agent Skill SHA-256 lockfile drift (`skill-vet verify` vs `skills.lock.json`) |
 
 ## Companion Tools
 
-- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.5.0`) — Zero-dependency Python startup context-budget, PR diff regression gate & instruction security auditor (`CD001`–`CD021`).
-- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.5.0`) — Zero-dependency TypeScript linter, multi-server & Docker config auditor (`audit --format sarif`), & cycle-safe `$ref` auto-fixer (`MV001`–`MV020`, `MC001`–`MC008`, `MVLOCK`).
-- **[`agent-vet-action`](https://github.com/lostxiaoq/agent-vet-action)** (`v1.5.0` / `@v1`) — One-step composite GitHub Action running `context-doctor`, `mcp-vet`, and `skill-vet` + dual SHA-256 lockfile gates with unified 6-Run SARIF 2.1.0 output.
+- **[`context-doctor`](https://github.com/lostxiaoq/context-doctor)** (`v1.6.0`) — Zero-dependency Python startup context-budget, PR diff regression gate & instruction security auditor (`CD001`–`CD023`).
+- **[`mcp-vet`](https://github.com/lostxiaoq/mcp-vet)** (`v1.6.0`) — Zero-dependency TypeScript linter, multi-server & Docker config auditor (`audit --format sarif`), & cycle-safe `$ref` auto-fixer (`MV001`–`MV021`, `MC001`–`MC009`, `MVLOCK`).
+- **[`agent-vet-action`](https://github.com/lostxiaoq/agent-vet-action)** (`v1.6.0` / `@v1`) — One-step composite GitHub Action running `context-doctor`, `mcp-vet`, and `skill-vet` + dual SHA-256 lockfile gates with unified 6-Run SARIF 2.1.0 output.
 
 ## License
 

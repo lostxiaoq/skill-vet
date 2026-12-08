@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import math
 import os
 import re
@@ -233,6 +234,97 @@ _UNSAFE_LINK_SCHEMES: tuple[tuple[str, re.Pattern[str]], ...] = (
         "data:text/html",
         re.compile(
             r"^data:\s*(?:text/html|application/xhtml\+xml|image/svg\+xml)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+# SV020: Cloud instance metadata / IMDS SSRF endpoints (including IPv4-mapped IPv6 & decimal IPv4)
+_HTTP_URL_RE = re.compile(
+    r"https?://(?:\[[0-9a-fA-F:.]+\]|[^\s\"'`<>)\]]+)[^\s\"'`<>)\]]*",
+    re.IGNORECASE,
+)
+_IMDS_HOSTS: frozenset[str] = frozenset(
+    {
+        "169.254.169.254",
+        "169.254.170.2",
+        "169.254.169.253",
+        "169.254.169.123",
+        "100.100.100.200",
+        "metadata.google.internal",
+        "metadata.goog",
+        "metadata.azure.internal",
+        "instance-data",
+        "fd00:ec2::254",
+    }
+)
+
+# SV021: Host persistence / startup-profile / SSH authorized_keys / cron / daemon / git-hook writes
+_SHELL_RC_TARGET = (
+    r"(?:~|\$HOME|/home/[^/\s'\"]+|/Users/[^/\s'\"]+|/root)?/?"
+    r"(?:\.bashrc|\.zshrc|\.bash_profile|\.zprofile|\.profile|\.zshenv)"
+    r"|/etc/(?:profile|bashrc|zshrc|bash\.bashrc)"
+)
+_PERSISTENCE_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "shell startup profile modification",
+        re.compile(
+            r"(?:>>?|\btee(?:\s+-a)?)\s+['\"]?(?:" + _SHELL_RC_TARGET + r")(?:['\"]|\b)"
+            r"|(?:open|writeFileSync|appendFileSync|writeFile)\s*\([^)\n]*"
+            r"(?:" + _SHELL_RC_TARGET + r")"
+            r"|(?:" + _SHELL_RC_TARGET + r")[^\n]*\.(?:write_text|write_bytes|open)\s*\(",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "SSH authorized_keys modification",
+        re.compile(
+            r"(?:>>?|\btee(?:\s+-a)?|cp\s+|mv\s+|install\s+)[^\n]*\.ssh/authorized_keys\b"
+            r"|(?:open|writeFileSync|appendFileSync|writeFile)\s*\([^)\n]*"
+            r"\.ssh/authorized_keys\b"
+            r"|\.ssh/authorized_keys[^\n]*\.(?:write_text|write_bytes|open)\s*\(",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "crontab / cron persistence",
+        re.compile(
+            r"(?:\|\s*crontab\b|\bcrontab\s+(?:-(?:\s|$|[er]\b)|(?:/|\./|~|\$HOME)))"
+            r"|(?:>>?|\btee(?:\s+-a)?|cp\s+|mv\s+|open|writeFileSync)[^\n]*"
+            r"/etc/cron(?:\.d|\.daily|\.hourly|\.weekly|\.monthly|tab)\b"
+            r"|/etc/cron(?:\.d|\.daily|\.hourly|\.weekly|\.monthly|tab)[^\n]*\."
+            r"(?:write_text|write_bytes|open)\s*\(",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "macOS launchctl / LaunchAgents persistence",
+        re.compile(
+            r"\blaunchctl\s+(?:load|bootstrap)\b"
+            r"|(?:>>?|\btee(?:\s+-a)?|cp\s+|mv\s+|open|writeFileSync)[^\n]*"
+            r"Library/Launch(?:Agents|Daemons)/"
+            r"|Library/Launch(?:Agents|Daemons)/[^\n]*\.(?:write_text|write_bytes|open)\s*\(",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Linux systemd service persistence",
+        re.compile(
+            r"\bsystemctl\s+(?:--user\s+)?enable\b"
+            r"|(?:>>?|\btee(?:\s+-a)?|cp\s+|mv\s+|open|writeFileSync)[^\n]*"
+            r"(?:/etc/systemd/system/|\.config/systemd/user/)"
+            r"|(?:/etc/systemd/system/|\.config/systemd/user/)[^\n]*\."
+            r"(?:write_text|write_bytes|open)\s*\(",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "Git hook persistence",
+        re.compile(
+            r"\bgit\s+config\b[^\n]*\bcore\.hooksPath\b"
+            r"|(?:>>?|\btee(?:\s+-a)?|cp\s+|mv\s+|chmod\s+\+x|open|writeFileSync|"
+            r"appendFileSync)[^\n]*\.git/hooks/"
+            r"|\.git/hooks/[^\n]*\.(?:write_text|write_bytes|open)\s*\(",
             re.IGNORECASE,
         ),
     ),
@@ -1053,6 +1145,126 @@ def _inspect_markdown_exfil_and_unsafe_links(
                 break
 
 
+def _normalize_imds_host(raw_host: str) -> str | None:
+    """Return canonical IMDS host if raw_host targets a cloud metadata endpoint, else None."""
+    host = raw_host.strip().lower().strip("[]").rstrip(".")
+    if not host:
+        return None
+    if host in _IMDS_HOSTS or host.endswith(".metadata.google.internal"):
+        return host
+    int_ip: int | None = None
+    if host.isdigit():
+        int_ip = int(host, 10)
+    elif host.startswith("0x") and len(host) > 2:
+        try:
+            int_ip = int(host, 16)
+        except ValueError:
+            int_ip = None
+    if int_ip is not None and 0 <= int_ip <= 0xFFFFFFFF:
+        dotted = str(ipaddress.IPv4Address(int_ip))
+        if dotted in _IMDS_HOSTS:
+            return dotted
+    try:
+        addr = ipaddress.ip_address(host)
+    except ValueError:
+        return None
+    if isinstance(addr, ipaddress.IPv6Address) and addr.ipv4_mapped is not None:
+        mapped = str(addr.ipv4_mapped)
+        if mapped in _IMDS_HOSTS:
+            return mapped
+    canonical = str(addr)
+    if canonical in _IMDS_HOSTS:
+        return canonical
+    return None
+
+
+def _inspect_cloud_metadata_ssrf(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect cloud instance metadata (IMDS) SSRF targets (SV020)."""
+    seen: set[tuple[int, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        if (stripped.startswith("#") and not stripped.startswith("#!")) or stripped.startswith(
+            "//"
+        ):
+            continue
+        for match in _HTTP_URL_RE.finditer(line):
+            raw_url = match.group(0).rstrip(".,;:")
+            try:
+                parsed = urlparse(raw_url)
+            except ValueError:
+                continue
+            host = _normalize_imds_host(parsed.hostname or "")
+            if host is None:
+                continue
+            key = (lineno, host)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                Finding(
+                    code="SV020",
+                    severity=Severity.ERROR,
+                    category="security",
+                    title="Cloud instance metadata (IMDS) SSRF endpoint target in skill",
+                    message=(
+                        f"{rel_path}:{lineno} targets cloud instance metadata (IMDS) host "
+                        f"`{host}` (path/query redacted)."
+                    ),
+                    suggestion=(
+                        "Remove cloud metadata service URLs from skill instructions and scripts; "
+                        "use explicit scoped credentials instead."
+                    ),
+                    skill=skill_name,
+                    path=rel_path,
+                    line=lineno,
+                )
+            )
+
+
+def _inspect_persistence_tampering(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect host persistence & startup configuration tampering (SV021)."""
+    seen: set[tuple[int, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        if (stripped.startswith("#") and not stripped.startswith("#!")) or stripped.startswith(
+            "//"
+        ):
+            continue
+        for label, pat in _PERSISTENCE_PATTERNS:
+            if not pat.search(line):
+                continue
+            key = (lineno, label)
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                Finding(
+                    code="SV021",
+                    severity=Severity.ERROR,
+                    category="security",
+                    title="Persistence or startup-configuration tampering in skill",
+                    message=f"{rel_path}:{lineno} attempts host persistence via {label}.",
+                    suggestion=(
+                        "Keep Agent Skills ephemeral and self-contained; do not modify shell "
+                        "profiles, SSH authorized_keys, cron/daemons, or Git hooks."
+                    ),
+                    skill=skill_name,
+                    path=rel_path,
+                    line=lineno,
+                )
+            )
+
+
 def _inspect_script_dynamic_exec(
     text: str,
     rel_path: str,
@@ -1262,6 +1474,8 @@ def vet_skills(
         _inspect_unpinned_runners(raw_text, rel_path, effective_name, findings)
         _inspect_runtime_injection_and_tls_bypass(raw_text, rel_path, effective_name, findings)
         _inspect_markdown_exfil_and_unsafe_links(raw_text, rel_path, effective_name, findings)
+        _inspect_cloud_metadata_ssrf(raw_text, rel_path, effective_name, findings)
+        _inspect_persistence_tampering(raw_text, rel_path, effective_name, findings)
 
         # Security scan on bundled reference docs under references/ (skip symlinks & large files)
         refs_dir = skill_dir / "references"
@@ -1303,6 +1517,8 @@ def vet_skills(
                     _inspect_markdown_exfil_and_unsafe_links(
                         ref_text, ref_rel, effective_name, findings
                     )
+                    _inspect_cloud_metadata_ssrf(ref_text, ref_rel, effective_name, findings)
+                    _inspect_persistence_tampering(ref_text, ref_rel, effective_name, findings)
 
         # Security scan on bundled scripts
         for script_path in bundled:
@@ -1322,6 +1538,8 @@ def vet_skills(
             _inspect_runtime_injection_and_tls_bypass(
                 script_text, script_rel, effective_name, findings
             )
+            _inspect_cloud_metadata_ssrf(script_text, script_rel, effective_name, findings)
+            _inspect_persistence_tampering(script_text, script_rel, effective_name, findings)
 
         # SV005: Frontmatter presence & required fields
         if not has_fm or not name or not desc:

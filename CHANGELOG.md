@@ -2,6 +2,13 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [1.6.0] - 2026-12-08
+
+### Added
+- **Cloud Instance Metadata (IMDS) SSRF Audit (`SV020`, ERROR)**: Detects URLs targeting AWS/GCP/Azure/Alibaba Cloud metadata endpoints (`169.254.169.254`, `169.254.170.2`, `169.254.169.253`, `169.254.169.123`, `100.100.100.200`, `metadata.google.internal`, `metadata.goog`, `metadata.azure.internal`, `fd00:ec2::254`) across `SKILL.md`, `references/`, and bundled `scripts/`/`bin/`, using Python `ipaddress` normalization to catch IPv4-mapped IPv6 (`[::ffff:169.254.169.254]`) and decimal/hex IPv4 (`2852039166`, `0xa9fea9fe`) bypasses while redacting paths/queries.
+- **Host Persistence & Startup-Configuration Tampering Audit (`SV021`, ERROR)**: Flags active writes or installations targeting shell startup profiles (`~/.zshrc`, `~/.bashrc`, `~/.bash_profile`, `~/.zprofile`, `~/.profile`, `/etc/profile`), `~/.ssh/authorized_keys`, `crontab`/`/etc/cron*`, macOS `launchctl load`/`bootstrap` & `Library/LaunchAgents`, Linux `systemctl enable` & `systemd`, and Git hooks (`.git/hooks/`, `git config ... core.hooksPath`), while allowing passive/read-only documentation mentions (`cat ~/.bashrc`, `crontab -l`, `systemctl status`, `read_text()`).
+- Registered `SV020` and `SV021` in `skill-vet explain` and SARIF 2.1.0 output.
+
 ## [1.5.0] - 2026-12-08
 
 ### Added
