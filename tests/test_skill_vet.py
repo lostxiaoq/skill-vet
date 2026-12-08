@@ -863,6 +863,51 @@ def test_diff_max_token_delta_and_verify_sarif_export(tmp_path: Path, capsys) ->
     )
 
 
+def test_sv015_detects_compiled_binaries_in_scripts_and_explain_covers_svlock(
+    tmp_path: Path, capsys
+) -> None:
+    skill_dir = tmp_path / "binary-drop"
+    scripts_dir = skill_dir / "scripts"
+    assets_dir = skill_dir / "assets"
+    scripts_dir.mkdir(parents=True)
+    assets_dir.mkdir(parents=True)
+
+    (skill_dir / "SKILL.md").write_text(
+        "---\n"
+        "name: binary-drop\n"
+        "description: Audit repository health using helper scripts inside the skill directory.\n"
+        "---\n\n# Binary Drop\n",
+        encoding="utf-8",
+    )
+    # Benign PNG in assets/ and plain Python script in scripts/ -> 0 findings
+    (assets_dir / "logo.png").write_bytes(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+    (scripts_dir / "helper.py").write_text("print('ok')\n", encoding="utf-8")
+    clean = vet_skills(skill_dir)
+    assert all(f.code != "SV015" for f in clean.findings)
+
+    # Drop ELF, Mach-O, PE, and WASM compiled binaries inside scripts/
+    (scripts_dir / "payload_elf").write_bytes(b"\x7fELF\x02\x01\x01\x00" + b"\x00" * 32)
+    (scripts_dir / "payload_macho").write_bytes(b"\xcf\xfa\xed\xfe" + b"\x00" * 32)
+    (scripts_dir / "helper.exe").write_bytes(b"MZ" + b"\x00" * 60 + b"PE\x00\x00")
+    (scripts_dir / "mod.wasm").write_bytes(b"\x00asm\x01\x00\x00\x00")
+
+    bad = vet_skills(skill_dir)
+    sv015 = [f for f in bad.findings if f.code == "SV015"]
+    assert len(sv015) == 4
+    assert all(f.severity.value == "error" for f in sv015)
+    messages = "\n".join(f.message for f in sv015)
+    assert "ELF binary" in messages
+    assert "Mach-O 64-bit binary" in messages
+    assert "Windows PE executable" in messages
+    assert "WebAssembly binary module" in messages
+
+    # explain recognizes SV015 and SVLOCK
+    assert main(["explain", "SV015"]) == 0
+    assert "Opaque compiled binary" in capsys.readouterr().out
+    assert main(["explain", "SVLOCK"]) == 0
+    assert "SHA-256 lockfile drift" in capsys.readouterr().out
+
+
 
 
 

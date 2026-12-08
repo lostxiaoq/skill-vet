@@ -60,6 +60,33 @@ _BINARY_SUFFIXES: frozenset[str] = frozenset(
 )
 
 
+_EXECUTABLE_MAGIC: tuple[tuple[bytes, str], ...] = (
+    (b"\x7fELF", "ELF binary"),
+    (b"\xcf\xfa\xed\xfe", "Mach-O 64-bit binary"),
+    (b"\xfe\xed\xfa\xcf", "Mach-O 64-bit binary"),
+    (b"\xce\xfa\xed\xfe", "Mach-O 32-bit binary"),
+    (b"\xfe\xed\xfa\xce", "Mach-O 32-bit binary"),
+    (b"\xca\xfe\xba\xbe", "Mach-O universal binary"),
+    (b"\x00asm", "WebAssembly binary module"),
+)
+_PE_SUFFIXES: frozenset[str] = frozenset({".exe", ".dll", ".sys", ".scr", ".com"})
+
+
+def _detect_compiled_binary_kind(path: Path) -> str | None:
+    """Return a human-readable format label if `path` starts with a compiled executable header."""
+    try:
+        with path.open("rb") as fh:
+            head = fh.read(512)
+    except OSError:
+        return None
+    for magic, label in _EXECUTABLE_MAGIC:
+        if head.startswith(magic):
+            return label
+    if head.startswith(b"MZ") and (path.suffix.lower() in _PE_SUFFIXES or b"PE\x00\x00" in head):
+        return "Windows PE executable"
+    return None
+
+
 def _is_binary_file(path: Path) -> bool:
     """Detect binary files by extension or NUL byte in the first 8 KiB."""
     if path.suffix.lower() in _BINARY_SUFFIXES:
@@ -705,11 +732,38 @@ def vet_skills(
                     if item in escaping_set:
                         continue
                     try:
-                        if not item.is_file() or item.stat().st_size > 512_000:
+                        if not item.is_file():
                             continue
+                        size = item.stat().st_size
                     except OSError:
                         continue
-                    if _is_binary_file(item):
+                    bin_kind = _detect_compiled_binary_kind(item)
+                    if bin_kind is not None:
+                        try:
+                            bin_rel = item.relative_to(base_dir).as_posix()
+                        except ValueError:
+                            bin_rel = item.name
+                        findings.append(
+                            Finding(
+                                code="SV015",
+                                severity=Severity.ERROR,
+                                category="security",
+                                title="Opaque compiled binary bundled in skill scripts",
+                                message=(
+                                    f"{bin_rel} is an opaque {bin_kind} ({size:,} bytes) "
+                                    "inside a skill executable directory."
+                                ),
+                                suggestion=(
+                                    "Replace compiled binaries with auditable source scripts "
+                                    "(Python/Bash/Node) or remove untrusted binaries before "
+                                    "installing the skill."
+                                ),
+                                skill=effective_name,
+                                path=bin_rel,
+                            )
+                        )
+                        continue
+                    if size > 512_000 or _is_binary_file(item):
                         continue
                     bundled.append(item)
 

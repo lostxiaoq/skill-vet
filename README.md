@@ -8,7 +8,7 @@
 
 ![skill-vet demo](assets/demo.svg)
 
-`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.2.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV014`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles with SARIF 2.1.0 (`lock`/`verify`), PR regression & token-growth diffs (`diff --max-token-delta`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
+`skill-vet` is a **zero-runtime-dependency** Python 3.10+ CLI, library, GitHub Action, and `pre-commit` hook (`v1.3.0`, Production/Stable) that scans Agent Skills (`SKILL.md` + bundled `scripts/`) used across **Claude Code, Codex, Cursor, Gemini CLI, Antigravity, OpenCode, and Copilot** for supply-chain security risks (`SV001`–`SV004`, `SV011`–`SV015`, `SVLOCK`), spec errors (`SV005`, `SV006`, `SV008`), and trigger/context ergonomics (`SV007`, `SV009`, `SV010`), plus deterministic auto-fixing (`fix`), SHA-256 supply-chain lockfiles with SARIF 2.1.0 (`lock`/`verify`), PR regression & token-growth diffs (`diff --max-token-delta`), calibrated config generation (`init`), and zero-warning scaffolding (`new`).
 
 ## Why?
 
@@ -82,7 +82,7 @@ repos:
       - id: skill-vet
 ```
 
-## Diagnostic Rules (`SV001`–`SV014`)
+## Diagnostic Rules (`SV001`–`SV015`, `SVLOCK`)
 
 | Code | Severity | Category | Auto-Fix | What it catches |
 |---|---|---|---|---|
@@ -100,6 +100,8 @@ repos:
 | `SV012` | Error | Security | Manual | Symbolic link inside a skill directory resolving outside the skill's root folder |
 | `SV013` | Error | Security | Manual | Local Markdown link escaping skill directory (`../`, `~/`, or absolute host path) |
 | `SV014` | Warning | Security | Manual | Overly broad `allowed-tools` frontmatter grant (`Bash(*)`, bare `Bash`, `*`, `Write(*)`, `mcp__*`) |
+| `SV015` | Error | Security | Manual | Opaque compiled binary executable (ELF, Mach-O, Windows PE, WebAssembly) bundled inside `scripts/` or `bin/` |
+| `SVLOCK` | Error | Security | Manual | Agent Skill SHA-256 lockfile drift (`skill-vet verify` vs `skills.lock.json`) |
 
 ## Companion Tools
 

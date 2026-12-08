@@ -2,6 +2,22 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [1.3.0] - 2026-12-07
+
+### Added
+- **Opaque Compiled Binary Drop Audit (`SV015`, ERROR)**: Flags ELF, Mach-O (32/64/universal), Windows PE (`.exe`/`.dll`/PE header), and WebAssembly (`.wasm`) compiled binaries bundled inside a skill's `scripts/` or `bin/` directories, closing the blind spot where opaque binaries bypassed text-based script scanning (while keeping benign images/assets outside executable dirs untouched).
+- **Complete `explain` Catalog (`SV015`, `SVLOCK`)**: Registered `SV015` and `SVLOCK` in `skill-vet explain`.
+
+## [1.2.0] - 2026-12-07
+
+### Added
+- **Token-Growth Gate & Lockfile SARIF 2.1.0**: Added `skill-vet diff --max-token-delta <N> --fail-on-regression` and `skill-vet verify --format sarif` (`SVLOCK`).
+
+## [1.1.0] - 2026-12-07
+
+### Added
+- **Markdown Link Escape (`SV013`, ERROR) & Broad `allowed-tools` Audit (`SV014`, WARNING)**: Flags `SKILL.md` links escaping the skill directory (`../`, `~/`, `/`) and overly broad YAML/inline `allowed-tools` grants (`Bash(*)`, bare `Bash`, `*`, `Write(*)`, `mcp__*`).
+
 ## [1.0.0] - 2026-12-07
 
 ### Added

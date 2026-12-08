@@ -253,6 +253,42 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
             "`Bash(git status:*)`, or `Bash(pytest:*)`."
         ),
     ),
+    RuleSpec(
+        code="SV015",
+        default_severity="error",
+        category="security",
+        title="Opaque compiled binary bundled in skill scripts",
+        summary=(
+            "A skill bundles an opaque compiled executable (ELF, Mach-O, Windows PE, or "
+            "WebAssembly module) inside `scripts/` or `bin/`."
+        ),
+        why=(
+            "Compiled binaries inside Agent Skills cannot be audited via standard code review "
+            "and bypass text-based static rules (`SV002`, `SV011`)."
+        ),
+        remediation=(
+            "Replace compiled executables with readable source scripts (Python/Bash/Node) "
+            "or remove untrusted binaries before using the skill."
+        ),
+    ),
+    RuleSpec(
+        code="SVLOCK",
+        default_severity="error",
+        category="security",
+        title="Agent Skill SHA-256 lockfile drift",
+        summary=(
+            "On-disk skill files diverge from the committed `skills.lock.json` SHA-256 digests "
+            "(modified, added, or removed files)."
+        ),
+        why=(
+            "Unexpected changes to `SKILL.md` or bundled helper scripts can indicate a silent "
+            "supply-chain tamper or rug-pull."
+        ),
+        remediation=(
+            "Audit every diff carefully; regenerate `skills.lock.json` via `skill-vet lock` "
+            "only after verifying trusted changes."
+        ),
+    ),
 )
 
 RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
@@ -260,7 +296,7 @@ RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
 
 def render_rules_table() -> str:
     """Render a compact terminal catalog of all skill-vet rules."""
-    lines = ["skill-vet Diagnostic Rules (SV001–SV014):", ""]
+    lines = ["skill-vet Diagnostic Rules (SV001–SV015, SVLOCK):", ""]
     for r in RULE_CATALOG:
         lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
         lines.append(f"         {r.summary}")
