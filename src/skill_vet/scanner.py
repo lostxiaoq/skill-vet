@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import shlex
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -99,6 +100,42 @@ def _is_binary_file(path: Path) -> bool:
     return b"\x00" in chunk
 
 _SKILL_NAME_RE = re.compile(r"^[a-z0-9][a-z0-9_-]{0,63}$")
+_INLINE_CODE_RE = re.compile(r"`[^`\n]*`")
+
+# SV016: Raw harness prompt-boundary tags & special chat-template control tokens
+_BOUNDARY_TAG_RE = re.compile(
+    r"(?:"
+    r"</?(?:system-reminder|system_instruction|system_prompt|user_rules|"
+    r"parent_context|anthropic_thinking_mode|antml:[A-Za-z0-9_:-]+)\b[^>]*>"
+    r"|<\|(?:im_start|im_end|system|endoftext|end_of_turn)\|>"
+    r"|\[/?INST\]"
+    r")",
+    re.IGNORECASE,
+)
+
+# SV017: Floating remote package runners (npx / bunx / pnpx / uvx / pipx run)
+_REMOTE_RUNNER_RE = re.compile(
+    r"(?:^|[;&|]\s*|\b(?:sudo|env)\s+)(npx|bunx|pnpx|uvx|pipx\s+run)(?=\s)([^\n;&|]*)"
+)
+_NPM_VALUE_FLAGS: frozenset[str] = frozenset(
+    {"-p", "--package", "--node-options", "--cache", "--prefix", "-c", "--call", "--shell"}
+)
+_PY_VALUE_FLAGS: frozenset[str] = frozenset(
+    {
+        "--from",
+        "--spec",
+        "-p",
+        "--python",
+        "--with",
+        "--with-editable",
+        "--index-url",
+        "--extra-index-url",
+        "--suffix",
+    }
+)
+_NPM_PINNED_VER_RE = re.compile(r"^[vV]?\d+(?:\.\d+)*")
+_PY_PINNED_SPEC_RE = re.compile(r"(?:==\s*[vV]?\d|@[vV]?\d|@[0-9a-fA-F]{40}\b)")
+_REF_DOC_SUFFIXES: frozenset[str] = frozenset({".md", ".mdx", ".txt"})
 
 # Invisible / Trojan Source / Unicode Tag characters
 _BIDI_CODEPOINTS: frozenset[int] = frozenset(
@@ -585,6 +622,160 @@ def _inspect_text_security(
                 )
 
 
+def _inspect_boundary_tags(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect raw harness prompt-boundary tags & control tokens outside code blocks (SV016)."""
+    cleaned = _INLINE_CODE_RE.sub("", _strip_fenced_code(text))
+    seen: set[tuple[int, str]] = set()
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        for match in _BOUNDARY_TAG_RE.finditer(line):
+            tag = match.group(0)
+            key = (lineno, tag.lower())
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                Finding(
+                    code="SV016",
+                    severity=Severity.ERROR,
+                    category="security",
+                    title="Harness prompt-boundary tag breakout in skill document",
+                    message=(
+                        f"{rel_path}:{lineno} contains unescaped prompt-boundary tag or "
+                        f"model control token `{tag}`."
+                    ),
+                    suggestion=(
+                        "Remove raw harness wrapper tags (`<system-reminder>`, `<user_rules>`, "
+                        "`<|im_start|>`, etc.) or wrap documentation mentions in backticks / "
+                        "fenced code blocks."
+                    ),
+                    skill=skill_name,
+                    path=rel_path,
+                    line=lineno,
+                )
+            )
+
+
+def _is_pinned_npm_pkg(spec: str) -> bool:
+    if spec.startswith(("./", "../", "/", "$", "${")):
+        return True
+    if spec.startswith("@"):
+        # Scoped package: @scope/name@1.2.3
+        rest = spec[1:]
+        if "@" not in rest:
+            return False
+        _, ver = rest.rsplit("@", 1)
+        return bool(_NPM_PINNED_VER_RE.match(ver))
+    if "@" not in spec:
+        return False
+    _, ver = spec.rsplit("@", 1)
+    return bool(_NPM_PINNED_VER_RE.match(ver))
+
+
+def _is_pinned_py_pkg(spec: str) -> bool:
+    if spec in (".", "..") or spec.startswith(("./", "../", "/", "$", "${")):
+        return True
+    return bool(_PY_PINNED_SPEC_RE.search(spec))
+
+
+def _extract_runner_specs(runner: str, raw_args: str) -> list[str]:
+    try:
+        tokens = shlex.split(raw_args)
+    except ValueError:
+        tokens = raw_args.split()
+    is_py = runner in ("uvx", "pipx run")
+    value_flags = _PY_VALUE_FLAGS if is_py else _NPM_VALUE_FLAGS
+    explicit_pkg_flags = {"--from", "--spec"} if is_py else {"-p", "--package"}
+
+    explicit_specs: list[str] = []
+    positional: str | None = None
+    i = 0
+    while i < len(tokens):
+        tok = tokens[i]
+        if tok == "--":
+            break
+        if tok.startswith("--") and "=" in tok:
+            flag, val = tok.split("=", 1)
+            if flag in explicit_pkg_flags and val:
+                explicit_specs.append(val)
+            i += 1
+            continue
+        if tok in value_flags:
+            if tok in explicit_pkg_flags and i + 1 < len(tokens):
+                explicit_specs.append(tokens[i + 1])
+            i += 2
+            continue
+        if tok.startswith("-"):
+            i += 1
+            continue
+        if positional is None:
+            positional = tok
+        break
+
+    if explicit_specs:
+        return explicit_specs
+    return [positional] if positional else []
+
+
+def _inspect_unpinned_runners(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect unpinned remote package execution via npx/bunx/pnpx/uvx/pipx run (SV017)."""
+    seen: set[tuple[int, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        if stripped.startswith("#") and not stripped.startswith("#!"):
+            continue
+        for match in _REMOTE_RUNNER_RE.finditer(line):
+            runner = " ".join(match.group(1).split())
+            raw_args = match.group(2)
+            is_py = runner in ("uvx", "pipx run")
+            for spec in _extract_runner_specs(runner, raw_args):
+                cleaned_spec = spec.strip("`'\",;)")
+                if not cleaned_spec:
+                    continue
+                pinned = (
+                    _is_pinned_py_pkg(cleaned_spec)
+                    if is_py
+                    else _is_pinned_npm_pkg(cleaned_spec)
+                )
+                if pinned:
+                    continue
+                key = (lineno, cleaned_spec)
+                if key in seen:
+                    continue
+                seen.add(key)
+                pin_hint = (
+                    f"`{cleaned_spec}==<version>`" if is_py else f"`{cleaned_spec}@<version>`"
+                )
+                findings.append(
+                    Finding(
+                        code="SV017",
+                        severity=Severity.WARNING,
+                        category="security",
+                        title="Unpinned remote package execution in skill",
+                        message=(
+                            f"{rel_path}:{lineno} invokes `{runner}` with unpinned package "
+                            f"`{cleaned_spec}`."
+                        ),
+                        suggestion=(
+                            f"Pin an explicit version (e.g. {pin_hint}) to prevent silent "
+                            "upstream supply-chain drift when the skill runs."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+
+
 def _inspect_script_dynamic_exec(
     text: str,
     rel_path: str,
@@ -790,6 +981,44 @@ def vet_skills(
         _inspect_text_security(
             raw_text, rel_path, effective_name, findings, check_injection=True
         )
+        _inspect_boundary_tags(raw_text, rel_path, effective_name, findings)
+        _inspect_unpinned_runners(raw_text, rel_path, effective_name, findings)
+
+        # Security scan on bundled reference docs under references/ (skip symlinks & large files)
+        refs_dir = skill_dir / "references"
+        if refs_dir.is_dir() and refs_dir not in escaping_set and not refs_dir.is_symlink():
+            for dirpath, dirnames, filenames in os.walk(refs_dir, followlinks=False):
+                dirnames[:] = sorted(
+                    d
+                    for d in dirnames
+                    if d not in _SKIP_DIRS
+                    and not d.startswith(".")
+                    and not (Path(dirpath) / d).is_symlink()
+                )
+                for fname in sorted(filenames):
+                    ref_item = Path(dirpath) / fname
+                    if (
+                        ref_item in escaping_set
+                        or ref_item.is_symlink()
+                        or ref_item.suffix.lower() not in _REF_DOC_SUFFIXES
+                    ):
+                        continue
+                    try:
+                        if not ref_item.is_file() or ref_item.stat().st_size > 512_000:
+                            continue
+                        ref_text = ref_item.read_text(encoding="utf-8", errors="replace")
+                    except OSError:
+                        continue
+                    try:
+                        ref_rel = ref_item.relative_to(base_dir).as_posix()
+                    except ValueError:
+                        ref_rel = ref_item.name
+                    _inspect_text_security(
+                        ref_text, ref_rel, effective_name, findings, check_injection=True
+                    )
+                    _inspect_boundary_tags(ref_text, ref_rel, effective_name, findings)
+                    _inspect_unpinned_runners(ref_text, ref_rel, effective_name, findings)
+
         # Security scan on bundled scripts
         for script_path in bundled:
             try:
@@ -804,6 +1033,7 @@ def vet_skills(
                 script_text, script_rel, effective_name, findings, check_injection=False
             )
             _inspect_script_dynamic_exec(script_text, script_rel, effective_name, findings)
+            _inspect_unpinned_runners(script_text, script_rel, effective_name, findings)
 
         # SV005: Frontmatter presence & required fields
         if not has_fm or not name or not desc:

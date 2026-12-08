@@ -1,4 +1,4 @@
-"""Canonical rule catalog for skill-vet (SV001–SV014)."""
+"""Canonical rule catalog for skill-vet (SV001–SV017, SVLOCK)."""
 
 from __future__ import annotations
 
@@ -272,6 +272,44 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
         ),
     ),
     RuleSpec(
+        code="SV016",
+        default_severity="error",
+        category="security",
+        title="Harness prompt-boundary tag breakout in skill document",
+        summary=(
+            "SKILL.md or a bundled reference doc contains raw unescaped harness boundary tags "
+            "(`<system-reminder>`, `</system-reminder>`, `<user_rules>`, `<system_instruction>`) "
+            "or chat-template control tokens (`<|im_start|>`, `<|im_end|>`, `[INST]`) outside code."
+        ),
+        why=(
+            "Harnesses interpolate triggered skills inside XML system wrappers; unescaped "
+            "closing/opening boundary tags can escape the skill context and spoof high-privilege "
+            "system directives."
+        ),
+        remediation=(
+            "Remove raw harness wrapper tags and control tokens from skill Markdown files, or "
+            "wrap documentation mentions inside inline backticks or fenced code blocks."
+        ),
+    ),
+    RuleSpec(
+        code="SV017",
+        default_severity="warning",
+        category="security",
+        title="Unpinned remote package execution in skill",
+        summary=(
+            "SKILL.md, a bundled script, or a reference doc invokes `npx`, `bunx`, `pnpx`, "
+            "`uvx`, or `pipx run` with an unpinned or floating (`@latest`) remote package."
+        ),
+        why=(
+            "Running unpinned remote packages lets a compromised or drifting upstream registry "
+            "release execute arbitrary code silently on every skill invocation."
+        ),
+        remediation=(
+            "Pin an explicit version (`pkg@1.2.3` for npm/bunx/pnpx, `pkg==1.2.3` or `pkg@1.2.3` "
+            "for uvx/pipx) or vendor an audited local script inside `scripts/`."
+        ),
+    ),
+    RuleSpec(
         code="SVLOCK",
         default_severity="error",
         category="security",
@@ -296,7 +334,7 @@ RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
 
 def render_rules_table() -> str:
     """Render a compact terminal catalog of all skill-vet rules."""
-    lines = ["skill-vet Diagnostic Rules (SV001–SV015, SVLOCK):", ""]
+    lines = ["skill-vet Diagnostic Rules (SV001–SV017, SVLOCK):", ""]
     for r in RULE_CATALOG:
         lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
         lines.append(f"         {r.summary}")

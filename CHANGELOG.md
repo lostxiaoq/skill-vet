@@ -2,6 +2,14 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [1.4.0] - 2026-12-08
+
+### Added
+- **Harness Prompt-Boundary Tag Breakout Audit (`SV016`, ERROR)**: Detects unescaped runtime wrapper tags (`<system-reminder>`, `</system-reminder>`, `<system_instruction>`, `<system_prompt>`, `<user_rules>`, `<parent_context>`, `<anthropic_thinking_mode>`, `<antml:...>`) and chat-template control tokens (`<|im_start|>`, `<|im_end|>`, `<|system|>`, `<|endoftext|>`, `<|end_of_turn|>`, `[INST]`) outside inline code spans and fenced code blocks in `SKILL.md` and bundled `references/` docs.
+- **Unpinned Remote Package Runner Audit (`SV017`, WARNING)**: Detects unpinned or floating (`@latest`) invocations of `npx`, `bunx`, `pnpx`, `uvx`, and `pipx run` across `SKILL.md`, `references/`, and bundled `scripts/`/`bin/`, while allowing version-pinned specs (`pkg@1.2.3`, `pkg==1.2.3`, `pkg@0.15.0`) and local relative scripts (`./...`).
+- **Bundled `references/` Security Scanning**: Extends text security scanning (`SV001`–`SV004`, `SV016`, `SV017`) to bundled Markdown/text docs under `references/` (bounded, non-symlink, <= 512 KiB), closing the blind spot where skills delegate instructions to linked reference docs.
+- Registered `SV016` and `SV017` in `skill-vet explain` and SARIF 2.1.0 output.
+
 ## [1.3.0] - 2026-12-07
 
 ### Added
