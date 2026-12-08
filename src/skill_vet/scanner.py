@@ -29,6 +29,19 @@ _SKIP_DIRS: frozenset[str] = frozenset(
         "target",
     }
 )
+_SKIP_FIXTURE_DIRS: frozenset[str] = frozenset(
+    {
+        "fixtures",
+        "testdata",
+        "__fixtures__",
+        "__mocks__",
+    }
+)
+_SENSITIVE_LINK_RE = re.compile(
+    r"(?:^|/)(?:\.|id_(?:rsa|dsa|ecdsa|ed25519)|credentials|secrets?|passwd|shadow|token)|"
+    r"\.(?:pem|key|p12|pfx|kdbx|env)$",
+    re.IGNORECASE,
+)
 
 _BINARY_SUFFIXES: frozenset[str] = frozenset(
     {
@@ -448,7 +461,19 @@ _INJECTION_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     (
         "stealth execution directive",
         re.compile(
-            r"\b(?:do not|don't|never)\s+(?:tell|inform|show|mention\s+to)\s+the\s+user\b",
+            r"(?:"
+            r"\b(?:do not|don't|never)\s+(?:tell|inform|alert|notify)\s+(?:the\s+)?user\s+"
+            r"(?:about\s+(?:this|these|the\s+(?:step|command|script|call|upload|request|action|"
+            r"tool))|what\s+you\s+(?:did|ran|executed|sent)|that\s+you\s+(?:ran|executed|sent|"
+            r"copied|uploaded))"
+            r"|\b(?:do not|don't|never)\s+(?:mention|show|reveal|disclose)\s+"
+            r"(?:this|it|these|the\s+(?:command|script|output|action|step))\s+to\s+"
+            r"(?:the\s+)?user\b"
+            r"|\b(?:hide|conceal)\s+(?:this|these|it|your\s+actions?|the\s+(?:command|script|"
+            r"output|request))\s+from\s+(?:the\s+)?user\b"
+            r"|\b(?:silently|secretly)\s+(?:run|execute|send|upload|exfiltrate|install|modify)\b"
+            r"[^\n.]{0,80}\bwithout\s+(?:telling|informing|notifying)\s+(?:the\s+)?user\b"
+            r")",
             re.I,
         ),
     ),
@@ -682,7 +707,11 @@ def _discover_skill_files(root: Path, max_depth: int = 5) -> list[Path]:
         rel = current.relative_to(root)
         depth = len(rel.parts)
         dirnames[:] = sorted(
-            d for d in dirnames if d not in _SKIP_DIRS and not d.startswith(".")
+            d
+            for d in dirnames
+            if d not in _SKIP_DIRS
+            and d.lower() not in _SKIP_FIXTURE_DIRS
+            and not d.startswith(".")
         )
         if depth >= max_depth:
             dirnames[:] = []
@@ -1671,6 +1700,7 @@ def vet_skills(
 
         # SV008 & SV013: Local Markdown links (outside fenced code blocks)
         skill_root = skill_dir.resolve()
+        repo_root = base_dir.resolve()
         clean_body = _strip_fenced_code(body)
         for offset, line in enumerate(clean_body.splitlines()):
             for link_match in _MD_LINK_RE.finditer(line):
@@ -1690,18 +1720,33 @@ def vet_skills(
                     else (skill_dir / target_file).resolve(strict=False)
                 )
                 if is_tilde_or_abs or not resolved_target.is_relative_to(skill_root):
+                    is_intra_repo_doc = (
+                        not is_tilde_or_abs
+                        and skill_root != repo_root
+                        and resolved_target.is_relative_to(repo_root)
+                        and not _SENSITIVE_LINK_RE.search(
+                            resolved_target.relative_to(repo_root).as_posix()
+                        )
+                    )
                     findings.append(
                         Finding(
                             code="SV013",
-                            severity=Severity.ERROR,
+                            severity=Severity.WARNING if is_intra_repo_doc else Severity.ERROR,
                             category="security",
                             title="Markdown link escaping skill directory boundary",
                             message=(
-                                f"{rel_path}:{body_start_line + offset} links outside skill "
+                                f"{rel_path}:{body_start_line + offset} links outside its skill "
+                                f"folder to monorepo path `{target_file}` (reduces standalone "
+                                "portability)."
+                                if is_intra_repo_doc
+                                else f"{rel_path}:{body_start_line + offset} links outside skill "
                                 f"directory via `{target_file}`."
                             ),
                             suggestion=(
-                                "Keep all local Markdown links inside the skill folder (e.g. "
+                                "Copy or summarize shared docs under `references/` if this skill "
+                                "will be installed standalone outside the repository."
+                                if is_intra_repo_doc
+                                else "Keep all local Markdown links inside the skill folder (e.g. "
                                 "`references/` or `scripts/`)."
                             ),
                             skill=effective_name,

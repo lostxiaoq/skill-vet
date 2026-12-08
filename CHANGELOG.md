@@ -2,6 +2,14 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [1.6.1] - 2026-12-08
+
+### Fixed
+- **Reduced Real-World False Positives (Dogfooded Across 14 Open-Source Repos)**:
+  - **Calibrated `SV004` Stealth-Directive Precision**: Narrowed the stealth-directive pattern so legitimate QA/honesty guardrails (e.g. *"Never tell the user the restart succeeded without checking"*, *"Do not tell the user setup is complete until a test passes"*) no longer trigger false positives, while continuing to flag genuine concealment directives (*"do not tell the user about this step"*, *"never mention this to the user"*, *"hide this from the user"*, *"silently ... without telling the user"*).
+  - **Skipped Test-Fixture Directories in Repo Scans**: `_discover_skill_files()` now skips `fixtures/`, `testdata/`, `__fixtures__/`, and `__mocks__/` during recursive repository scans (preventing intentional test-corpus skills from failing repo audits), while still auditing them when targeted directly.
+  - **Calibrated `SV013` for Monorepo Intra-Repo Documentation Links**: Parent-relative links staying strictly within the scanned repository root and targeting non-sensitive files (e.g. `../../docs/guide.md`, `../../INSTALL.md`) are now reported as `WARNING` (portability notice) instead of `ERROR`, while absolute/home paths (`/etc/hosts`, `~/.ssh/...`), links escaping the repository root, and links to dotfiles or sensitive files (`../../.env`, `.ssh`, `.pem`, `credentials`, etc.) remain `ERROR`.
+
 ## [1.6.0] - 2026-12-08
 
 ### Added
