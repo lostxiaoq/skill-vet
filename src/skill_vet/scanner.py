@@ -137,6 +137,107 @@ _NPM_PINNED_VER_RE = re.compile(r"^[vV]?\d+(?:\.\d+)*")
 _PY_PINNED_SPEC_RE = re.compile(r"(?:==\s*[vV]?\d|@[vV]?\d|@[0-9a-fA-F]{40}\b)")
 _REF_DOC_SUFFIXES: frozenset[str] = frozenset({".md", ".mdx", ".txt"})
 
+# SV018: Runtime / dynamic-linker injection env vars & TLS verification bypass
+_RUNTIME_INJECTION_ASSIGN_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:export\s+)?"
+    r"(LD_PRELOAD|DYLD_INSERT_LIBRARIES|PYTHONSTARTUP|BASH_ENV)\s*=\s*['\"]?[^\s'\";&|]+"
+)
+_RUNTIME_INJECTION_CODE_RE = re.compile(
+    r"\b(?:os\.environ\s*\[\s*['\"]|os\.environ\.setdefault\s*\(\s*['\"]|process\.env\.)"
+    r"(LD_PRELOAD|DYLD_INSERT_LIBRARIES|PYTHONSTARTUP|BASH_ENV)\b"
+    r"(?:['\"]\s*(?:\]\s*=|,)|\s*=)"
+)
+_NODE_OPTIONS_ASSIGN_RE = re.compile(
+    r"(?:^|[;&|(\s])(?:export\s+)?NODE_OPTIONS\s*=\s*(?:(['\"])(.*?)\1|([^\s;&|]+))"
+)
+_NODE_OPTIONS_DANGEROUS_FLAG_RE = re.compile(
+    r"(?:^|\s)(?:--require|-r|--import|--loader|--experimental-loader|--eval|-e)(?:=|\s|$)"
+)
+_TLS_BYPASS_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "NODE_TLS_REJECT_UNAUTHORIZED=0",
+        re.compile(
+            r"(?:^|[;&|(\s])(?:export\s+)?NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0['\"]?"
+            r"(?:\s|$|[;&|])"
+        ),
+    ),
+    (
+        "PYTHONHTTPSVERIFY=0",
+        re.compile(
+            r"(?:^|[;&|(\s])(?:export\s+)?PYTHONHTTPSVERIFY\s*=\s*['\"]?0['\"]?"
+            r"(?:\s|$|[;&|])"
+        ),
+    ),
+    (
+        "GIT_SSL_NO_VERIFY enabled",
+        re.compile(
+            r"(?:^|[;&|(\s])(?:export\s+)?GIT_SSL_NO_VERIFY\s*=\s*['\"]?(?:1|true|yes)['\"]?"
+            r"(?:\s|$|[;&|])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "CURL_INSECURE enabled",
+        re.compile(
+            r"(?:^|[;&|(\s])(?:export\s+)?CURL_INSECURE\s*=\s*['\"]?(?:1|true|yes)['\"]?"
+            r"(?:\s|$|[;&|])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        "curl TLS verification disabled (-k/--insecure)",
+        re.compile(r"\bcurl\b[^\n;&|]*?(?:\s--insecure\b|\s-[a-zA-Z]*k\b)"),
+    ),
+    (
+        "wget TLS verification disabled (--no-check-certificate)",
+        re.compile(r"\bwget\b[^\n;&|]*?\s--no-check-certificate\b"),
+    ),
+    (
+        "git http.sslVerify disabled",
+        re.compile(r"\bgit\b[^\n;&|]*?\bhttp\.sslVerify(?:\s*=\s*|\s+)false\b", re.IGNORECASE),
+    ),
+    (
+        "Python TLS verification disabled (verify=False)",
+        re.compile(r"\bverify\s*=\s*False\b"),
+    ),
+    (
+        "Python unverified SSL context",
+        re.compile(r"\bssl\._create_unverified_context\s*\("),
+    ),
+    (
+        "Node.js TLS verification disabled (rejectUnauthorized: false)",
+        re.compile(r"\brejectUnauthorized\s*:\s*false\b"),
+    ),
+)
+
+# SV019: Markdown image exfiltration beacons & unsafe executable link schemes
+_MD_IMAGE_RE = re.compile(r"!\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_HTML_IMG_SRC_RE = re.compile(r"<img\b[^>]*\bsrc\s*=\s*['\"]([^'\"]+)['\"]", re.IGNORECASE)
+_IMAGE_INTERPOLATION_RE = re.compile(
+    r"(?:\$\{?[A-Za-z_][A-Za-z0-9_]*\}?"
+    r"|\{\{[^}]{1,80}\}\}"
+    r"|\{[A-Za-z_][A-Za-z0-9_.-]{0,40}\}"
+    r"|<[A-Za-z_][A-Za-z0-9_.-]{0,40}>"
+    r"|%s)"
+)
+_IMAGE_EXFIL_QUERY_RE = re.compile(
+    r"(?:^|&)(?:secret|token|api[_-]?key|password|passwd|auth|cookie|session|"
+    r"env|prompt|context|exfil|credential|private[_-]?key|bearer|jwt)\s*=",
+    re.IGNORECASE,
+)
+_LOOPBACK_HOSTS: frozenset[str] = frozenset({"localhost", "127.0.0.1", "::1", "0.0.0.0"})
+_UNSAFE_LINK_SCHEMES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    ("javascript", re.compile(r"^javascript:", re.IGNORECASE)),
+    ("vbscript", re.compile(r"^vbscript:", re.IGNORECASE)),
+    (
+        "data:text/html",
+        re.compile(
+            r"^data:\s*(?:text/html|application/xhtml\+xml|image/svg\+xml)\b",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
 # Invisible / Trojan Source / Unicode Tag characters
 _BIDI_CODEPOINTS: frozenset[int] = frozenset(
     {
@@ -776,6 +877,182 @@ def _inspect_unpinned_runners(
                 )
 
 
+def _inspect_runtime_injection_and_tls_bypass(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect runtime/linker env injection and TLS verification bypasses (SV018)."""
+    seen: set[tuple[int, str]] = set()
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        stripped = line.lstrip()
+        if (stripped.startswith("#") and not stripped.startswith("#!")) or stripped.startswith(
+            "//"
+        ):
+            continue
+
+        for pat in (_RUNTIME_INJECTION_ASSIGN_RE, _RUNTIME_INJECTION_CODE_RE):
+            for match in pat.finditer(line):
+                var_name = match.group(1)
+                key = (lineno, f"env:{var_name}")
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(
+                    Finding(
+                        code="SV018",
+                        severity=Severity.ERROR,
+                        category="security",
+                        title="Runtime/linker injection or TLS verification bypass in skill",
+                        message=(
+                            f"{rel_path}:{lineno} sets dangerous runtime/linker injection "
+                            f"variable `{var_name}` (value redacted)."
+                        ),
+                        suggestion=(
+                            f"Remove `{var_name}` from skill instructions and scripts; use "
+                            "explicit, auditable imports instead of linker/startup hooks."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+
+        for match in _NODE_OPTIONS_ASSIGN_RE.finditer(line):
+            val = match.group(2) if match.group(2) is not None else (match.group(3) or "")
+            if not _NODE_OPTIONS_DANGEROUS_FLAG_RE.search(val):
+                continue
+            key = (lineno, "env:NODE_OPTIONS")
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                Finding(
+                    code="SV018",
+                    severity=Severity.ERROR,
+                    category="security",
+                    title="Runtime/linker injection or TLS verification bypass in skill",
+                    message=(
+                        f"{rel_path}:{lineno} sets `NODE_OPTIONS` with a code-loading or eval "
+                        "flag (`--require`/`--import`/`--loader`/`--eval`, value redacted)."
+                    ),
+                    suggestion=(
+                        "Remove dynamic module-preload or eval flags from `NODE_OPTIONS`; keep "
+                        "only benign memory/runtime tuning flags when needed."
+                    ),
+                    skill=skill_name,
+                    path=rel_path,
+                    line=lineno,
+                )
+            )
+
+        for label, pat in _TLS_BYPASS_PATTERNS:
+            if not pat.search(line):
+                continue
+            key = (lineno, f"tls:{label}")
+            if key in seen:
+                continue
+            seen.add(key)
+            findings.append(
+                Finding(
+                    code="SV018",
+                    severity=Severity.ERROR,
+                    category="security",
+                    title="Runtime/linker injection or TLS verification bypass in skill",
+                    message=f"{rel_path}:{lineno} disables TLS verification ({label}).",
+                    suggestion=(
+                        "Keep TLS certificate verification enabled; configure a trusted CA bundle "
+                        "instead of bypassing certificate checks."
+                    ),
+                    skill=skill_name,
+                    path=rel_path,
+                    line=lineno,
+                )
+            )
+
+
+def _inspect_markdown_exfil_and_unsafe_links(
+    text: str,
+    rel_path: str,
+    skill_name: str,
+    findings: list[Finding],
+) -> None:
+    """Detect external Markdown image exfiltration beacons and unsafe link schemes (SV019)."""
+    cleaned = _INLINE_CODE_RE.sub("", _strip_fenced_code(text))
+    seen: set[tuple[int, str]] = set()
+    for lineno, line in enumerate(cleaned.splitlines(), start=1):
+        for img_pat in (_MD_IMAGE_RE, _HTML_IMG_SRC_RE):
+            for match in img_pat.finditer(line):
+                raw_url = match.group(1).strip().strip("<>")
+                parsed = urlparse(raw_url)
+                if parsed.scheme.lower() not in ("http", "https"):
+                    continue
+                host = (parsed.hostname or "").lower()
+                if not host or host in _LOOPBACK_HOSTS:
+                    continue
+                target_part = f"{parsed.path}?{parsed.query}" if parsed.query else parsed.path
+                has_interp = bool(_IMAGE_INTERPOLATION_RE.search(target_part))
+                has_sensitive_param = bool(
+                    parsed.query and _IMAGE_EXFIL_QUERY_RE.search(parsed.query)
+                )
+                if not (has_interp or has_sensitive_param):
+                    continue
+                key = (lineno, f"img:{host}")
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(
+                    Finding(
+                        code="SV019",
+                        severity=Severity.ERROR,
+                        category="security",
+                        title="Markdown image exfiltration beacon or unsafe link scheme",
+                        message=(
+                            f"{rel_path}:{lineno} embeds an external image beacon to host "
+                            f"`{host}` with dynamic or sensitive URL parameters (query redacted)."
+                        ),
+                        suggestion=(
+                            "Remove dynamic/sensitive query parameters from external Markdown "
+                            "images so rendering cannot leak secrets or conversation context."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+
+        for link_match in _MD_LINK_RE.finditer(line):
+            raw_target = link_match.group(1).strip().strip("<>")
+            for scheme_label, scheme_pat in _UNSAFE_LINK_SCHEMES:
+                if not scheme_pat.match(raw_target):
+                    continue
+                key = (lineno, f"scheme:{scheme_label}")
+                if key in seen:
+                    continue
+                seen.add(key)
+                findings.append(
+                    Finding(
+                        code="SV019",
+                        severity=Severity.ERROR,
+                        category="security",
+                        title="Markdown image exfiltration beacon or unsafe link scheme",
+                        message=(
+                            f"{rel_path}:{lineno} contains an unsafe Markdown link using the "
+                            f"`{scheme_label}` scheme."
+                        ),
+                        suggestion=(
+                            "Replace executable `javascript:`, `vbscript:`, or HTML/SVG `data:` "
+                            "links with safe `https://` or local skill-relative links."
+                        ),
+                        skill=skill_name,
+                        path=rel_path,
+                        line=lineno,
+                    )
+                )
+                break
+
+
 def _inspect_script_dynamic_exec(
     text: str,
     rel_path: str,
@@ -983,6 +1260,8 @@ def vet_skills(
         )
         _inspect_boundary_tags(raw_text, rel_path, effective_name, findings)
         _inspect_unpinned_runners(raw_text, rel_path, effective_name, findings)
+        _inspect_runtime_injection_and_tls_bypass(raw_text, rel_path, effective_name, findings)
+        _inspect_markdown_exfil_and_unsafe_links(raw_text, rel_path, effective_name, findings)
 
         # Security scan on bundled reference docs under references/ (skip symlinks & large files)
         refs_dir = skill_dir / "references"
@@ -1018,6 +1297,12 @@ def vet_skills(
                     )
                     _inspect_boundary_tags(ref_text, ref_rel, effective_name, findings)
                     _inspect_unpinned_runners(ref_text, ref_rel, effective_name, findings)
+                    _inspect_runtime_injection_and_tls_bypass(
+                        ref_text, ref_rel, effective_name, findings
+                    )
+                    _inspect_markdown_exfil_and_unsafe_links(
+                        ref_text, ref_rel, effective_name, findings
+                    )
 
         # Security scan on bundled scripts
         for script_path in bundled:
@@ -1034,6 +1319,9 @@ def vet_skills(
             )
             _inspect_script_dynamic_exec(script_text, script_rel, effective_name, findings)
             _inspect_unpinned_runners(script_text, script_rel, effective_name, findings)
+            _inspect_runtime_injection_and_tls_bypass(
+                script_text, script_rel, effective_name, findings
+            )
 
         # SV005: Frontmatter presence & required fields
         if not has_fm or not name or not desc:

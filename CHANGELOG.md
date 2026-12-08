@@ -2,6 +2,13 @@
 
 All notable changes to `skill-vet` are documented in this file.
 
+## [1.5.0] - 2026-12-08
+
+### Added
+- **Runtime/Linker Injection & TLS Verification Bypass Audit (`SV018`, ERROR)**: Detects dangerous runtime/linker preload variables (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONSTARTUP`, `BASH_ENV`, and `NODE_OPTIONS` with `--require`/`-r`/`--import`/`--loader`/`--experimental-loader`/`--eval`/`-e`, values redacted) and TLS certificate verification bypasses (`NODE_TLS_REJECT_UNAUTHORIZED=0`, `PYTHONHTTPSVERIFY=0`, `GIT_SSL_NO_VERIFY=true`, `CURL_INSECURE=1`, `curl -k`/`--insecure`, `wget --no-check-certificate`, `git http.sslVerify=false`, Python `verify=False` / `ssl._create_unverified_context()`, Node `rejectUnauthorized: false`) across `SKILL.md`, `references/`, and bundled `scripts/`/`bin/`, while allowing benign `NODE_OPTIONS` flags such as `--max-old-space-size=4096`.
+- **Markdown Image Exfiltration Beacon & Unsafe Link Scheme Audit (`SV019`, ERROR)**: Flags external Markdown/HTML images (`![...](https://...)`, `<img src="https://...">`) containing dynamic interpolation (`$VAR`, `${VAR}`, `{{...}}`, `{token}`, `<secret>`, `%s`) or sensitive exfiltration query parameters (`token=`, `secret=`, `api_key=`, `env=`, `prompt=`, `context=`, etc., query redacted) as well as unsafe executable link schemes (`javascript:`, `vbscript:`, `data:text/html`, `data:image/svg+xml`) outside fenced code blocks and inline code spans in `SKILL.md` and `references/`.
+- Registered `SV018` and `SV019` in `skill-vet explain` and SARIF 2.1.0 output.
+
 ## [1.4.0] - 2026-12-08
 
 ### Added

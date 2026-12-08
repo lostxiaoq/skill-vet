@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "skill-vet"
-version = "1.4.0"
+version = "1.5.0"
 description = "Zero-dependency security scanner and quality linter for Agent Skills (SKILL.md) — catches hidden Unicode/BiDi Trojan Source, supply-chain shell patterns, prompt injection, broken script links, and trigger bloat."
 readme = "README.md"
 license = "MIT"

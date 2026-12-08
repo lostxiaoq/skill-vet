@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-__version__ = "1.4.0"
+__version__ = "1.5.0"
 
 from skill_vet.badge import render_badge_json, render_badge_svg
 from skill_vet.config import ProjectConfig, load_project_config

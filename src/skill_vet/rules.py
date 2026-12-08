@@ -1,4 +1,4 @@
-"""Canonical rule catalog for skill-vet (SV001–SV017, SVLOCK)."""
+"""Canonical rule catalog for skill-vet (SV001–SV019, SVLOCK)."""
 
 from __future__ import annotations
 
@@ -310,6 +310,49 @@ RULE_CATALOG: tuple[RuleSpec, ...] = (
         ),
     ),
     RuleSpec(
+        code="SV018",
+        default_severity="error",
+        category="security",
+        title="Runtime/linker injection or TLS verification bypass in skill",
+        summary=(
+            "SKILL.md, a reference doc, or a bundled script sets runtime/linker injection env "
+            "vars (`LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `PYTHONSTARTUP`, `BASH_ENV`, or "
+            "`NODE_OPTIONS` with `--require`/`--import`/`--loader`/`--eval`) or disables TLS "
+            "verification (`curl -k`/`--insecure`, `wget --no-check-certificate`, "
+            "`NODE_TLS_REJECT_UNAUTHORIZED=0`, `GIT_SSL_NO_VERIFY=true`, `verify=False`, "
+            "`rejectUnauthorized: false`)."
+        ),
+        why=(
+            "Dynamic-linker and startup-hook variables hijack every child process silently, "
+            "while disabling TLS verification exposes skill downloads and API calls to "
+            "man-in-the-middle tampering."
+        ),
+        remediation=(
+            "Remove linker/runtime preload variables and re-enable strict TLS certificate "
+            "verification (configure a trusted CA bundle instead of bypassing checks)."
+        ),
+    ),
+    RuleSpec(
+        code="SV019",
+        default_severity="error",
+        category="security",
+        title="Markdown image exfiltration beacon or unsafe link scheme",
+        summary=(
+            "SKILL.md or a bundled reference doc embeds an external Markdown/HTML image URL with "
+            "dynamic interpolation or sensitive query parameters (`$VAR`, `{{...}}`, `?token=`, "
+            "`?secret=`), or uses an unsafe executable link scheme (`javascript:`, `vbscript:`, "
+            "`data:text/html`)."
+        ),
+        why=(
+            "Markdown image beacons trigger automatic outbound HTTP GET requests when rendered "
+            "in chat UIs, enabling zero-click exfiltration of secrets or conversation context."
+        ),
+        remediation=(
+            "Remove dynamic/sensitive query parameters from external image URLs and replace "
+            "executable link schemes with safe `https://` or local skill-relative paths."
+        ),
+    ),
+    RuleSpec(
         code="SVLOCK",
         default_severity="error",
         category="security",
@@ -334,7 +377,7 @@ RULES_BY_CODE: dict[str, RuleSpec] = {r.code: r for r in RULE_CATALOG}
 
 def render_rules_table() -> str:
     """Render a compact terminal catalog of all skill-vet rules."""
-    lines = ["skill-vet Diagnostic Rules (SV001–SV017, SVLOCK):", ""]
+    lines = ["skill-vet Diagnostic Rules (SV001–SV019, SVLOCK):", ""]
     for r in RULE_CATALOG:
         lines.append(f"  {r.code}  [{r.default_severity:<7} | {r.category:<10}]  {r.title}")
         lines.append(f"         {r.summary}")
