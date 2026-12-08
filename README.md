@@ -23,6 +23,12 @@ Installing a third-party `SKILL.md` gives an external Markdown file direct influ
 ## Quick Start
 
 ```bash
+# Run immediately with zero install via uvx (works today, zero dependencies)
+uvx --from git+https://github.com/lostxiaoq/skill-vet.git skill-vet check .
+
+# Or install directly from GitHub (exposes the `skill-vet` CLI)
+pip install git+https://github.com/lostxiaoq/skill-vet.git
+
 # Scaffold a new spec-compliant, zero-warning Agent Skill (with optional helper script)
 skill-vet new release-auditor --dir ./skills --with-script
 
